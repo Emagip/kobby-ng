@@ -30,6 +30,8 @@ def main():
     ap.add_argument("--format", choices=("cu8", "cs8", "cs16", "cf32"), help="default from the file extension")
     ap.add_argument("--sample-rate", type=float, required=True, help="multiple of 50 kHz")
     ap.add_argument("--if-offset", type=float, default=0.0, help="signal frequency relative to the capture centre")
+    ap.add_argument("--tuned", type=float,
+                    help="capture centre frequency in Hz; sets --if-offset from --channel (handy for multi-channel files)")
     ap.add_argument("--channel", type=int, default=1, help="ERMES channel the capture is on (sets the long-batch slot)")
     ap.add_argument("--threshold", type=float, default=0.6, help="sync correlation threshold 0-1")
     ap.add_argument("--lsb-chars", action="store_true")
@@ -42,6 +44,9 @@ def main():
         iq = modem.load_iq(f.read(), fmt)
     print(f"{args.capture}: {iq.size / args.sample_rate:.1f} s of {fmt} at {args.sample_rate / 1e6:g} Msps")
 
+    if args.tuned:
+        args.if_offset = P.channel_frequency(args.channel) - args.tuned
+        print(f"channel {args.channel}: {args.if_offset / 1e3:+.1f} kHz from the tuned centre")
     freq = modem.discriminate(iq, args.sample_rate, args.if_offset)
     print(f"mean frequency offset {np.mean(freq):+.0f} Hz (large values mean tuning or ppm error)")
     batches = rx.decode(freq, args.channel, args.threshold, args.lsb_chars)

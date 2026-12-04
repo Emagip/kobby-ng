@@ -94,6 +94,79 @@ class Modulator:
             yield self.modulate(bits[start : start + step])
 
 
+def lowpass_taps(rate: float, cutoff: float, transition: float, multiple: int = 1) -> np.ndarray:
+    """Blackman-windowed sinc low-pass, unity DC gain, length a multiple of `multiple`."""
+    n = int(np.ceil(5.5 * rate / transition))
+    n += (-n) % multiple
+    t = np.arange(n) - (n - 1) / 2
+    h = np.sinc(2 * cutoff / rate * t) * np.blackman(n)
+    return h / h.sum()
+
+
+class MultiModulator:
+    """Several ERMES channels summed into one complex baseband stream.
+
+    Each channel is modulated at a 500 kHz composite rate at its offset from the
+    group centre, the sum is interpolated to the output rate with a polyphase
+    FIR, then shifted up by if_offset. 16 channels at 2 Msps run several times
+    faster than real time.
+    """
+
+    COMPOSITE_RATE = 500e3
+
+    def __init__(self, offsets, sample_rate: float = 2e6, if_offset: float = 0.0, amplitude: float = 0.9):
+        offsets = list(offsets)
+        span = max(abs(o) for o in offsets) + 10e3
+        if span >= self.COMPOSITE_RATE * 0.42:
+            raise ValueError("channels span too wide for the composite rate")
+        up = sample_rate / self.COMPOSITE_RATE
+        if abs(up - round(up)) > 1e-9 or up < 1:
+            raise ValueError(f"sample rate must be a multiple of {self.COMPOSITE_RATE:.0f} Hz for several channels")
+        if abs(if_offset) + span > sample_rate / 2:
+            raise ValueError("IF offset puts the channels outside the sample bandwidth")
+        self.up = int(round(up))
+        self.sample_rate = float(sample_rate)
+        self.if_offset = float(if_offset)
+        self.mods = [Modulator(self.COMPOSITE_RATE, off, amplitude=1.0) for off in offsets]
+        # The channels sit on a regular 25 kHz grid and carry near-identical data, so
+        # equal start phases would add up coherently into tall peaks. Schroeder
+        # phases (pi k^2 / N) keep the composite's crest factor low.
+        for k, m in enumerate(self.mods):
+            m.phase = float(np.pi * k * k / len(self.mods))
+        # Sum of N unit phasors: rms sqrt(N); 3x rms headroom clips about 1e-4 of samples.
+        self.scale = amplitude / (3 * np.sqrt(len(offsets))) if len(offsets) > 1 else amplitude
+        if self.up > 1:
+            stop = self.COMPOSITE_RATE - span
+            h = lowpass_taps(self.sample_rate, (span + stop) / 2, stop - span, self.up) * self.up
+            self.phases = [h[p :: self.up] for p in range(self.up)]
+            self.history = np.zeros(len(self.phases[0]) - 1, dtype=np.complex64)
+        self.mix_phase = 0.0
+
+    def modulate(self, bits_per_channel) -> np.ndarray:
+        parts = [m.modulate(b) for m, b in zip(self.mods, bits_per_channel)]
+        comp = np.sum(parts, axis=0) * self.scale
+        if self.up > 1:
+            x = np.concatenate((self.history, comp))
+            self.history = x[len(x) - len(self.history) :]
+            y = np.empty(comp.size * self.up, dtype=np.complex64)
+            for p, taps in enumerate(self.phases):
+                y[p :: self.up] = np.convolve(x, taps, mode="valid")
+        else:
+            y = comp.astype(np.complex64)
+        if self.if_offset:
+            n = np.arange(y.size)
+            phase = self.mix_phase + 2 * np.pi * self.if_offset * n / self.sample_rate
+            self.mix_phase = float(np.mod(phase[-1] + 2 * np.pi * self.if_offset / self.sample_rate, 2 * np.pi))
+            y = y * np.exp(1j * phase).astype(np.complex64)
+        return y
+
+    def modulate_chunks(self, bits_per_channel, chunk_symbols: int = SYMBOL_RATE):
+        arrays = [np.asarray(b, dtype=np.int8) for b in bits_per_channel]
+        step = 2 * chunk_symbols
+        for start in range(0, arrays[0].size, step):
+            yield self.modulate([a[start : start + step] for a in arrays])
+
+
 def to_cs8(iq: np.ndarray) -> bytes:
     """Interleaved signed 8-bit I/Q, the format hackrf_transfer reads."""
     out = np.empty(iq.size * 2, dtype=np.int8)
@@ -137,19 +210,23 @@ def load_iq(data: bytes, fmt: str) -> np.ndarray:
 
 
 def discriminate(iq: np.ndarray, sample_rate: float, if_offset: float = 0.0) -> np.ndarray:
-    """FM-demodulate to instantaneous frequency (Hz) at the 50 kHz intermediate rate."""
+    """FM-demodulate to instantaneous frequency (Hz) at the 50 kHz intermediate rate.
+
+    Selects one 25 kHz channel: mix it to 0 Hz, boxcar-decimate to 200/100/50 kHz,
+    then a sharp FIR (11 kHz cutoff) rejects the neighbouring channels.
+    """
     ratio = sample_rate / INTERMEDIATE_RATE
     if abs(ratio - round(ratio)) > 1e-9 or ratio < 1:
         raise ValueError(f"sample rate must be a multiple of {INTERMEDIATE_RATE:.0f} Hz")
-    ratio = int(round(ratio))
     x = np.asarray(iq, dtype=np.complex64)
     if if_offset:
         n = np.arange(x.size)
         x = x * np.exp(-2j * np.pi * if_offset * n / sample_rate).astype(np.complex64)
-    usable = x.size // ratio * ratio
-    x = x[:usable].reshape(-1, ratio).mean(axis=1)  # boxcar low-pass + decimate
-    # mild channel filter at the intermediate rate (about +-10 kHz)
-    k = gaussian_kernel(INTERMEDIATE_RATE, 10e3)
-    x = np.convolve(x, k, mode="same")
+    stage = next(r for r in (200e3, 100e3, 50e3) if abs(sample_rate / r - round(sample_rate / r)) < 1e-9)
+    first = int(round(sample_rate / stage))
+    usable = x.size // first * first
+    x = x[:usable].reshape(-1, first).mean(axis=1)
+    x = np.convolve(x, lowpass_taps(stage, 11e3, 8e3).astype(np.complex64), mode="same")
+    x = x[:: int(round(stage / INTERMEDIATE_RATE))]
     d = np.angle(x[1:] * np.conj(x[:-1])) * INTERMEDIATE_RATE / (2 * np.pi)
     return np.concatenate(([d[0] if d.size else 0.0], d))

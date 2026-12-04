@@ -56,9 +56,14 @@ tools/ermes_rx.py cap.cu8 --sample-rate 1e6
 To cross-check with a decoder that is independent of this code, feed PDW (Windows/Wine) the FM-discriminator audio.
 
 ## Things to try when the pager stays silent
-1. `sweep --operators 0-7`: the operator code is the main unknown. The country (08) and zone (2) are France's E.212 code.
+1. `sweep --operators 0-7 --channel all --hnl-safe --ssi time`: the operator code is the main unknown. The country (08)
+   and zone (2) are France's E.212 code. This sends all 16 channels at once and holds each code through a minute the pager
+   must be awake in whatever its battery-saving setting (`info` lists them; :21 and :53 for address 0x00275D). That makes
+   it about 4 h for 8 codes. The fixed antenna icon and the clock sync do not depend on the operator code, so don't treat
+   them as proof.
 2. If it beeps but shows rubbish, add `--lsb-chars` (the bit order of characters is the one detail the spec leaves ambiguous).
-3. `--channel N`: the pager may be locked to a home channel (codeplug `LOCK`/`HOC`).
+3. The pager may be locked to a home channel (codeplug `LOCK`/`HOC`). `--channel all` covers that; the 16 channels
+   share the power, which costs 12 dB per channel.
 4. `--pas 0-63` in `sweep`, in case the pager checks the paging area (`HOMPA`; off by default).
 5. `--ppm`: HackRF clock error. The 4-FSK levels are only 3.1 kHz apart, so check the offset with `ermes_rx.py`.
 6. The pager may have been inhibited over the air by Kobby (see the codeplug doc).

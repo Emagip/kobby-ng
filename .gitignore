@@ -15,5 +15,6 @@ __pycache__/
 # Per-pager message numbering state
 .kobby_state.json
 
-# Personal photos of the pager labels (kept local, not published)
+# Personal photos and screenshots (kept local, not published)
 /IMG_*.jpg
+/Screenshot_*.png

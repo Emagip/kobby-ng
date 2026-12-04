@@ -166,6 +166,28 @@ class TestLoopback(unittest.TestCase):
         self.assertLess(f[np.searchsorted(c, 0.995)] - f[np.searchsorted(c, 0.005)], 12.5e3)  # 99 % within 12.5 kHz
         self.assertLess(spec[np.abs(f) > 12.5e3].sum() / spec.sum(), 1e-4)  # < -40 dB outside the 25 kHz channel
 
+    def test_all_channels_at_once(self):
+        """16 channels in one stream: each decodes on its own, with its own batch shift."""
+        fs, if_offset = 2e6, 300e3
+        channels = list(range(1, 17))
+        centre = (P.channel_frequency(1) + P.channel_frequency(16)) / 2
+        offsets = [P.channel_frequency(c) - centre for c in channels]
+        net = P.Network(operator=4)
+        page = P.Page(KOBBY, "all channels")
+        bits = [P.build_subsequence(net, 21, 1, ch, [page], WHEN) for ch in channels]
+        mod = modem.MultiModulator(offsets, fs, if_offset)
+        iq = np.concatenate(list(mod.modulate_chunks(bits)))
+        self.assertLess(np.mean(np.abs(iq) > 1.0), 1e-3)  # rare clipping only
+        for ch in (1, 2, 8, 9, 16):
+            freq = modem.discriminate(iq, fs, if_offset + offsets[ch - 1])
+            batches = rx.decode(freq, ch)
+            self.assertEqual(len(batches), 16, f"channel {ch}")
+            msgs = [m for b in batches for m in b.messages]
+            self.assertEqual([m.text for m in msgs], ["all channels"], f"channel {ch}")
+            n = next(b for b in batches if b.batch == 13)
+            expected = P.slot_offset_seconds(P.slot_of_batch(ch, 13))
+            self.assertAlmostEqual(n.start / modem.INTERMEDIATE_RATE, expected, delta=0.002)
+
     def test_phase_continuity_between_chunks(self):
         mod = modem.Modulator(200e3)
         bits = P.build_subsequence(P.Network(), 0, 0)

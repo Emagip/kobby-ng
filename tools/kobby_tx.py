@@ -11,6 +11,10 @@ Examples:
     # find the operator code: 1 minute on each of 0..7, message text says which one it was
     tools/kobby_tx.py sweep --address 0x00275D --operators 0-7 --dwell 60 --hackrf
 
+    # thorough: all 16 channels at once, each code held through a minute the pager
+    # must listen to whatever its battery-saving setting (about 30 min per code)
+    tools/kobby_tx.py sweep --address 0x00275D --operators 0-7 --channel all --hnl-safe --hackrf
+
     # IQ file for PortaPack Mayhem's Replay app (.C16 + .TXT)
     tools/kobby_tx.py page --address 0x00275D --operator 3 --text "Hi" --out kobby.C16 --sample-rate 500e3
 
@@ -132,23 +136,57 @@ def plan_page(args) -> list:
     return plan, numbering
 
 
+def guaranteed_cycles(address: int) -> list:
+    """Cycles (minutes) in which a receiver is active whatever its HNL/ENL (0..5).
+
+    Active cycles are those whose LSBs match the initial address's LSBs (11.4); at
+    most 5 bits are compared, so cycle == IA (mod 32) is active for every setting.
+    """
+    ia = address >> 4
+    return [c for c in range(60) if c % 32 == ia % 32]
+
+
 def plan_sweep(args) -> list:
     numbering = Numbering(args.number)
     plan = []
-    per_step = subsequences(args.dwell)
+    targets = guaranteed_cycles(args.address)
+    t = args.start_epoch
     for op in int_list(args.operators):
         for pa in int_list(args.pas):
             net = network_from(args, operator=op, paging_area=pa)
             text = args.text.format(op=op, pa=pa, zone=args.zone, country=args.country)
             page = page_from(args, args.address, text, numbering.next(args.address))
-            plan += [(net, [page], f"op {op} pa {pa} #{page.number}") for _ in range(per_step)]
+            label = f"op {op} pa {pa} #{page.number}"
+            if not args.hnl_safe:
+                plan += [(net, [page], label) for _ in range(subsequences(args.dwell))]
+                continue
+            count, minimum = 0, subsequences(args.min_dwell)
+            while True:  # hold this combination until the end of the next guaranteed cycle
+                cycle, ssn, _ = P.subsequence_at(t)
+                plan.append((net, [page], label))
+                count += 1
+                t += P.SUBSEQUENCE_SECONDS
+                if cycle in targets and ssn == P.SUBSEQUENCES_PER_CYCLE - 1 and count >= minimum:
+                    break
     return plan, numbering
 
 
 # --- output -------------------------------------------------------------------------
 
+def parse_channels(text: str) -> list:
+    channels = list(range(1, 17)) if text == "all" else int_list(text)
+    for ch in channels:
+        P.channel_frequency(ch)  # validates
+    return sorted(set(channels))
+
+
+def group_centre(channels) -> float:
+    freqs = [P.channel_frequency(c) for c in channels]
+    return (min(freqs) + max(freqs)) / 2
+
+
 def centre_frequency(args) -> int:
-    wanted = P.channel_frequency(args.channel) - args.if_offset
+    wanted = group_centre(args.channels) - args.if_offset
     return int(round(wanted / (1 + args.ppm * 1e-6)))
 
 
@@ -206,31 +244,44 @@ class HackRFSink:
         self.proc.wait()
 
 
+def make_modulator(args):
+    if len(args.channels) == 1:
+        return modem.Modulator(args.sample_rate, args.if_offset, args.amplitude)
+    centre = group_centre(args.channels)
+    offsets = [P.channel_frequency(c) - centre for c in args.channels]
+    return modem.MultiModulator(offsets, args.sample_rate, args.if_offset, args.amplitude)
+
+
 def render(plan, args, sink, start_epoch):
-    mod = modem.Modulator(args.sample_rate, args.if_offset, args.amplitude)
+    mod = make_modulator(args)
     for index, (net, pages, label) in enumerate(plan):
         t = start_epoch + index * P.SUBSEQUENCE_SECONDS
         cycle, ssn, _ = P.subsequence_at(t)
         local = datetime.datetime.fromtimestamp(t)
-        bits = P.build_subsequence(net, cycle, ssn, args.channel, pages, local)
+        bits = [P.build_subsequence(net, cycle, ssn, ch, pages, local) for ch in args.channels]
         stamp = datetime.datetime.fromtimestamp(t).strftime("%H:%M:%S")
         print(f"[{stamp}] cycle {cycle:2d} ssn {ssn}  op {net.operator} pa {net.paging_area:2d}  {label}", flush=True)
-        for chunk in mod.modulate_chunks(bits):
+        chunks = mod.modulate_chunks(bits[0]) if len(bits) == 1 else mod.modulate_chunks(bits)
+        for chunk in chunks:
             sink.write(chunk)
 
 
 def run(planned, args):
     plan, numbering = planned
     if not args.hackrf and not args.out:
-        print(f"dry run: {len(plan)} subsequences ({len(plan) * 12} s); add --hackrf or --out FILE to produce RF")
+        print(f"dry run: {len(plan)} subsequences ({len(plan) * 12 / 60:.1f} min) on channel(s) "
+              f"{channel_text(args.channels)}; add --hackrf or --out FILE to produce RF")
         for i, (net, pages, label) in enumerate(plan):
             if i == 0 or label != plan[i - 1][2]:
-                print(f"  from +{i * 12:4d} s: op {net.operator} pa {net.paging_area:2d}  {label}"
+                at = datetime.datetime.fromtimestamp(args.start_epoch + i * 12).strftime("%H:%M:%S")
+                print(f"  {at} (+{i * 12 / 60:5.1f} min): op {net.operator} pa {net.paging_area:2d}  {label}"
                       + (f"  {pages[0].text!r}" if pages else ""))
+        end = datetime.datetime.fromtimestamp(args.start_epoch + len(plan) * 12).strftime("%H:%M:%S")
+        print(f"  {end} end")
         return
     numbering.commit()  # numbers are used once something is produced
+    start = args.start_epoch
     if args.out:
-        start = P.next_subsequence_start(time.time())
         sink = FileSink(args.out, args.format, args)
         try:
             render(plan, args, sink, start)
@@ -239,11 +290,10 @@ def run(planned, args):
         print(f"wrote {args.out}: {len(plan) * 12} s at {args.sample_rate / 1e6:g} Msps, "
               f"tune to {centre_frequency(args) / 1e6:.6f} MHz")
         return
-    print(f"TX {P.channel_frequency(args.channel) / 1e6:.4f} MHz (channel {args.channel}), "
+    print(f"TX channel(s) {channel_text(args.channels)} around {group_centre(args.channels) / 1e6:.4f} MHz, "
           f"HackRF centre {centre_frequency(args) / 1e6:.6f} MHz, gain {args.tx_gain} dB, amp {'ON' if args.amp else 'off'}")
     sink = HackRFSink(args)
     try:
-        start = P.next_subsequence_start(time.time() + 1.0)
         sink.zeros(int((start - time.time()) * args.sample_rate))  # rough UTC alignment
         render(plan, args, sink, start)
     except (BrokenPipeError, KeyboardInterrupt):
@@ -254,16 +304,22 @@ def run(planned, args):
 
 # --- commands -----------------------------------------------------------------------
 
+def channel_text(channels) -> str:
+    return "1-16 (all)" if channels == list(range(1, 17)) else ",".join(map(str, channels))
+
+
 def cmd_info(args):
     a = args.address
     ia, batch = a >> 4, a & 0xF
-    slot = P.slot_of_batch(args.channel, batch)
     print(f"local address   0x{a:06X} ({a:022b})")
     print(f"initial address {ia} (0x{ia:05X})")
     print(f"batch           {P.BATCH_LETTERS[batch]} ({batch})")
-    print(f"channel {args.channel:2d}      {P.channel_frequency(args.channel) / 1e6:.4f} MHz, "
-          f"batch {P.BATCH_LETTERS[batch]} in slot {slot}, {P.slot_offset_seconds(slot):.4f} s into each 12 s subsequence")
-    room = P.max_message_codewords(slot) - 2
+    for ch in args.channels:
+        slot = P.slot_of_batch(ch, batch)
+        print(f"channel {ch:2d}      {P.channel_frequency(ch) / 1e6:.4f} MHz, batch {P.BATCH_LETTERS[batch]} "
+              f"in slot {slot:2d}, {P.slot_offset_seconds(slot):7.4f} s into each 12 s subsequence")
+    print(f"always awake in minutes {guaranteed_cycles(a)} of each hour (any HNL/ENL battery saving)")
+    room = P.max_message_codewords(P.slot_of_batch(args.channels[0], batch)) - 2
     print(f"max message     {room * 18 // 7 - 1} alphanumeric characters in one batch")
     print(f"network         zone {args.zone}, country {args.country:02d}, operator {args.operator}, PA {args.pa}, FSI {args.fsi}")
 
@@ -276,7 +332,8 @@ def add_common(p):
     g.add_argument("--operator", type=int, default=0, help="3-bit operator code (Infomobile: unknown, try 0-7)")
     g.add_argument("--pa", type=int, default=0, help="paging area code 0-63")
     g.add_argument("--fsi", type=int, default=30, help="frequency subset indicator (30: every FSN)")
-    g.add_argument("--channel", type=int, default=1, help="ERMES channel 1-16 (1 = 169.425 MHz)")
+    g.add_argument("--channel", default="1",
+                   help="ERMES channel(s): 1-16 (1 = 169.425 MHz), a list like 1,8 or 'all' for the 16 at once")
     g.add_argument("--ssi", choices=("spec", "time"), default="spec",
                    help="supplementary info: 'spec' cycles all 13 types; 'time' sends zone/clock every other subsequence")
 
@@ -300,8 +357,8 @@ def add_radio(p):
     g.add_argument("--format", choices=sorted(modem.FORMATS), help="IQ file format (default from extension, else cs8)")
     g.add_argument("--sample-rate", type=float, default=2e6, help="multiple of 50 kHz (default 2e6)")
     g.add_argument("--if-offset", type=float,
-                   help="generate the signal this far above the tuned centre, keeping LO leakage "
-                        "off-channel (default 250 kHz, or a quarter of the sample rate below 1 Msps)")
+                   help="generate the signal this far above the tuned centre, keeping LO leakage off-channel "
+                        "(default 250 kHz, a quarter of the sample rate below 1 Msps, 300 kHz for all channels)")
     g.add_argument("--ppm", type=float, default=0.0, help="HackRF clock error correction")
     g.add_argument("--tx-gain", type=int, default=0, help="hackrf_transfer -x (0-47, default 0)")
     g.add_argument("--amp", action="store_true", help="enable the HackRF RF amplifier (not recommended)")
@@ -331,11 +388,24 @@ def main():
     p.add_argument("--operators", default="0-7")
     p.add_argument("--pas", default="0", help="paging areas, e.g. 0 or 0-63")
     p.add_argument("--dwell", type=float, default=60, help="seconds per combination")
+    p.add_argument("--hnl-safe", action="store_true",
+                   help="hold each combination until the end of the next minute the pager must be awake in "
+                        "(see 'info'); about 30 min per combination")
+    p.add_argument("--min-dwell", type=float, default=300, help="with --hnl-safe: at least this long per combination")
     p.set_defaults(func=lambda a: run(plan_sweep(a), a))
 
     args = ap.parse_args()
+    try:
+        args.channels = parse_channels(args.channel)
+    except ValueError as e:
+        ap.error(f"--channel: {e}")
+    args.start_epoch = P.next_subsequence_start(time.time() + 2.0)
     if hasattr(args, "sample_rate") and args.if_offset is None:
-        args.if_offset = 250e3 if args.sample_rate >= 1e6 else args.sample_rate / 4
+        if len(args.channels) > 1:
+            half_span = (P.channel_frequency(args.channels[-1]) - P.channel_frequency(args.channels[0])) / 2
+            args.if_offset = max(250e3, half_span + 112.5e3)
+        else:
+            args.if_offset = 250e3 if args.sample_rate >= 1e6 else args.sample_rate / 4
     if getattr(args, "out", None) and not args.format:
         ext = os.path.splitext(args.out)[1].lower().lstrip(".")
         args.format = {"c16": "cs16", "cs16": "cs16", "cf32": "cf32", "cfile": "cf32"}.get(ext, "cs8")
