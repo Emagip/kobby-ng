@@ -27,9 +27,11 @@ import datetime
 import json
 import math
 import os
+import queue
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -225,21 +227,63 @@ class HackRFSink:
         ]
         print("running:", " ".join(cmd))
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+        # hackrf_transfer itself buffers only about 0.25 s, less than it takes to
+        # compute a second of 16-channel signal. A writer thread feeds it from a
+        # queue of up to `buffer_seconds` of samples computed ahead, so the radio
+        # never waits (a wait is a gap on air that breaks the pager's batch timing).
+        self.rate = args.sample_rate
+        self.queue = queue.Queue(maxsize=max(2, int(args.buffer_seconds)))
+        self.error = None
+        self.started = False
+        self.low_warned = 0.0
+        self.thread = threading.Thread(target=self._feed, daemon=True)
+        self.thread.start()
+
+    def _feed(self):
+        try:
+            while True:
+                if self.started and self.queue.empty() and time.monotonic() - self.low_warned > 60:
+                    self.low_warned = time.monotonic()
+                    print("warning: sample buffer ran empty, the computer is not keeping up "
+                          "(close other programs, or use fewer channels)", file=sys.stderr, flush=True)
+                data = self.queue.get()
+                if data is None:
+                    break
+                self.proc.stdin.write(data)
+                if self.queue.full():
+                    self.started = True
+        except (OSError, ValueError) as e:  # broken pipe, or stdin closed by close()
+            self.error = e
+
+    def _put(self, data: bytes):
+        while True:
+            if self.error is not None or not self.thread.is_alive():
+                raise BrokenPipeError(f"hackrf_transfer stopped ({self.error or 'exited'})")
+            try:
+                self.queue.put(data, timeout=0.5)
+                return
+            except queue.Full:
+                continue
 
     def zeros(self, count):
-        block = bytes(2 * 262144)
+        second = int(self.rate)
         while count > 0:
-            n = min(count, 262144)
-            self.proc.stdin.write(block[: 2 * n])
+            n = min(count, second)
+            self._put(bytes(2 * n))
             count -= n
 
     def write(self, iq):
-        self.proc.stdin.write(modem.to_cs8(iq))
+        self._put(modem.to_cs8(iq))
 
-    def close(self):
+    def close(self, drain=True):
+        if drain and self.error is None and self.thread.is_alive():
+            self.queue.put(None)
+            self.thread.join()
+        if not drain:
+            self.proc.terminate()
         try:
             self.proc.stdin.close()
-        except BrokenPipeError:
+        except (OSError, ValueError):
             pass
         self.proc.wait()
 
@@ -293,13 +337,15 @@ def run(planned, args):
     print(f"TX channel(s) {channel_text(args.channels)} around {group_centre(args.channels) / 1e6:.4f} MHz, "
           f"HackRF centre {centre_frequency(args) / 1e6:.6f} MHz, gain {args.tx_gain} dB, amp {'ON' if args.amp else 'off'}")
     sink = HackRFSink(args)
+    drain = False
     try:
         sink.zeros(int((start - time.time()) * args.sample_rate))  # rough UTC alignment
         render(plan, args, sink, start)
-    except (BrokenPipeError, KeyboardInterrupt):
-        print("stopped")
+        drain = True
+    except (BrokenPipeError, KeyboardInterrupt) as e:
+        print(f"stopped: {e}" if str(e) else "stopped")
     finally:
-        sink.close()
+        sink.close(drain)
 
 
 # --- commands -----------------------------------------------------------------------
@@ -362,6 +408,8 @@ def add_radio(p):
     g.add_argument("--ppm", type=float, default=0.0, help="HackRF clock error correction")
     g.add_argument("--tx-gain", type=int, default=0, help="hackrf_transfer -x (0-47, default 0)")
     g.add_argument("--amp", action="store_true", help="enable the HackRF RF amplifier (not recommended)")
+    g.add_argument("--buffer-seconds", type=float, default=8,
+                   help="seconds of samples computed ahead for --hackrf (default 8)")
     g.add_argument("--amplitude", type=float, default=0.9, help="digital amplitude 0-1")
 
 

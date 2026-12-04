@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.2.1 (2026-12-04)
+- Fix: with `--channel all`, live HackRF output had gaps (about 3-7 % of the time). hackrf_transfer
+  buffers only about 0.25 s, less than the time to compute a second of 16-channel signal, so the radio
+  waited between chunks (3.4-3.9 MB/s instead of 4.0). Samples are now computed up to `--buffer-seconds`
+  (default 8) ahead and fed by a writer thread; a warning prints if the buffer ever runs empty.
+  Sweeps run on v0.2.0 with `--channel all` are not conclusive.
+- `tests/fake_hackrf_transfer.py`: stand-in that consumes at the real rate and counts gaps.
+
 ## v0.2.0 (2026-12-04)
 - `--channel all` (or a list): all 16 ERMES channels in one HackRF stream, each with its own batch shift.
   The channels are summed at 500 kHz with Schroeder phases (no clipping) and interpolated to 2 Msps,
