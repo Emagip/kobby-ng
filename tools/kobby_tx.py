@@ -94,6 +94,7 @@ def network_from(args, operator=None, paging_area=None) -> P.Network:
         operator=args.operator if operator is None else operator,
         paging_area=args.pa if paging_area is None else paging_area,
         fsi=args.fsi,
+        ssi_mode=args.ssi,
     )
     net.validate()
     return net
@@ -276,6 +277,8 @@ def add_common(p):
     g.add_argument("--pa", type=int, default=0, help="paging area code 0-63")
     g.add_argument("--fsi", type=int, default=30, help="frequency subset indicator (30: every FSN)")
     g.add_argument("--channel", type=int, default=1, help="ERMES channel 1-16 (1 = 169.425 MHz)")
+    g.add_argument("--ssi", choices=("spec", "time"), default="spec",
+                   help="supplementary info: 'spec' cycles all 13 types; 'time' sends zone/clock every other subsequence")
 
 
 def add_message(p, default_text):

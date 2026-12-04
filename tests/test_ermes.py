@@ -89,6 +89,15 @@ class TestFraming(unittest.TestCase):
         seen = {P.ssit_for(c, s, slot) for c in range(60) for s in range(5)}
         self.assertEqual(seen, set(range(13)))
 
+    def test_ssi_time_mode_sends_zone_every_other_subsequence(self):
+        net = P.Network(ssi_mode="time")
+        seen = []
+        for ssn in range(5):
+            bits = P.build_batch(net, 53, ssn, 13, 1, [], WHEN)
+            word = int("".join(map(str, bits[120:150])), 2)
+            seen.append(bch.decode(word)[0] >> 14)
+        self.assertEqual(seen, [1, 0, 1, 0, 1])  # cycle 53: 53*5 is odd
+
     def test_message_too_long(self):
         with self.assertRaises(P.MessageTooLong):
             P.build_subsequence(self.net, 0, 0, 1, [P.Page(KOBBY, "x" * 400)], WHEN)

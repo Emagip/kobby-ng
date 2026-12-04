@@ -91,8 +91,14 @@ class Network:
     eti: int = 0  # external traffic indicator
     bai: int = 0  # border area indicator
     ivr1: tuple = IVR1
+    # 'spec': SSIT steps through all 13 values batch by batch (5.3.2.1).
+    # 'time': only zone/hour/date (0) and day/month/year (1), alternating per subsequence,
+    #         so every batch gets the zone code every 24 s (helps early I1 01.xx pagers).
+    ssi_mode: str = "spec"
 
     def validate(self):
+        if self.ssi_mode not in ("spec", "time"):
+            raise ValueError("ssi_mode must be 'spec' or 'time'")
         checks = (("zone", 7), ("country", 127), ("operator", 7), ("paging_area", 63), ("fsi", 31), ("eti", 1), ("bai", 1))
         for name, top in checks:
             value = getattr(self, name)
@@ -262,7 +268,11 @@ def build_batch(net: Network, cycle: int, ssn: int, slot: int, channel: int, pag
     k = (length - BATCH_OVERHEAD - i - j) // CODEBLOCK
 
     si1, si2 = system_information(net, cycle, ssn, batch)
-    ssi = supplementary_information(net, ssit_for(cycle, ssn, slot), local_time)
+    if net.ssi_mode == "time":
+        ssit = (cycle * SUBSEQUENCES_PER_CYCLE + ssn) % 2
+    else:
+        ssit = ssit_for(cycle, ssn, slot)
+    ssi = supplementary_information(net, ssit, local_time)
     head = [PREAMBLE, SYNC_WORD, bch.encode(si1), bch.encode(si2), bch.encode(ssi)]
     head += [bch.encode(p.initial_address) for p in pages]
     head += [APT] * j
