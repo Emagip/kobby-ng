@@ -1,0 +1,19 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Generated IQ files and captures
+*.cs8
+*.cs16
+*.C16
+*.c16
+*.cf32
+*.cu8
+*.iq
+
+# Per-pager message numbering state
+.kobby_state.json
+
+# Personal photos of the pager labels (kept local, not published)
+/IMG_*.jpg
