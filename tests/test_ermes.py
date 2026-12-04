@@ -1,0 +1,169 @@
+import datetime
+import os
+import sys
+import unittest
+
+import numpy as np
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from ermes import bch, charset, modem, protocol as P, rx  # noqa: E402
+
+KOBBY = 0x00275D  # the address on the test pager's sticker
+WHEN = datetime.datetime(2026, 12, 4, 19, 30)
+
+
+class TestBCH(unittest.TestCase):
+    def test_spec_vectors(self):
+        # ETS 300 133-4 clause 6
+        self.assertEqual(bch.encode(1), 0b000000000000000001_101011001101)
+        self.assertEqual(bch.encode(0x3FFFF), 0b111111111111111111_110001001011)
+
+    def test_corrects_two_errors(self):
+        rng = np.random.default_rng(1)
+        for _ in range(500):
+            info = int(rng.integers(0, 1 << 18))
+            cw = bch.encode(info)
+            i, j = rng.choice(30, size=2, replace=False)
+            got, n = bch.decode(cw ^ (1 << int(i)) ^ (1 << int(j)))
+            self.assertEqual((got, n), (info, 2))
+
+    def test_raw_words_far_from_code(self):
+        for w in (P.APT, P.DELIMITER):
+            self.assertEqual(bch.decode(w), (None, -1))
+
+
+class TestCharset(unittest.TestCase):
+    def test_alpha_roundtrip(self):
+        text = "Salut! Ça marche? 42 €"
+        codes = charset.encode_alpha(text)
+        self.assertNotIn(charset.EOM, codes)
+        self.assertEqual(charset.decode_alpha(codes), "Salut! Ca marche? 42 E")
+
+    def test_accents_supported(self):
+        self.assertEqual(charset.decode_alpha(charset.encode_alpha("éèàù")), "éèàù")
+
+    def test_numeric(self):
+        self.assertEqual(charset.decode_numeric(charset.encode_numeric("01 23-45.6U")), "01 23-45.6U")
+        with self.assertRaises(ValueError):
+            charset.encode_numeric("abc")
+
+
+class TestFraming(unittest.TestCase):
+    def setUp(self):
+        self.net = P.Network(operator=3, paging_area=5)
+
+    def test_address_split(self):
+        page = P.Page(KOBBY, "x")
+        self.assertEqual(page.initial_address, 629)
+        self.assertEqual(P.BATCH_LETTERS[page.batch], "N")
+
+    def test_channel_shift_matches_figure3(self):
+        # batch A is the 1st slot on channel 1, 16th on channel 2, 2nd on 3, 15th on 4
+        self.assertEqual(P.slot_of_batch(1, 0), 0)
+        self.assertEqual(P.slot_of_batch(2, 0), 15)
+        self.assertEqual(P.slot_of_batch(3, 0), 1)
+        self.assertEqual(P.slot_of_batch(4, 0), 14)
+        self.assertEqual(sorted(P.CHANNEL_SHIFT.values()), list(range(16)))
+
+    def test_subsequence_length(self):
+        for channel in (1, 2, 9):
+            bits = P.build_subsequence(self.net, 7, 2, channel, [P.Page(KOBBY, "hello")], WHEN)
+            self.assertEqual(len(bits), P.BITS_PER_SUBSEQUENCE)
+        self.assertEqual(P.BITS_PER_SUBSEQUENCE / P.BIT_RATE, 12.0)
+
+    def test_apt_count(self):
+        # Table 1 note 1 and the spec's typical values
+        for i, j in ((0, 5), (4, 1), (5, 9), (139, 1)):
+            self.assertEqual(P.CODEBLOCK - (4 + i) % P.CODEBLOCK, j)
+
+    def test_system_information(self):
+        si1, si2 = P.system_information(self.net, 59, 4, 13)
+        self.assertEqual(si1 >> 11, 8)
+        self.assertEqual(si1 >> 8 & 7, 3)
+        self.assertEqual(si1 >> 2 & 63, 5)
+        self.assertEqual(si2, 30 << 13 | 59 << 7 | 4 << 4 | 13)
+
+    def test_ssi_cycles_through_all_types_in_own_batch(self):
+        slot = P.slot_of_batch(1, 13)
+        seen = {P.ssit_for(c, s, slot) for c in range(60) for s in range(5)}
+        self.assertEqual(seen, set(range(13)))
+
+    def test_message_too_long(self):
+        with self.assertRaises(P.MessageTooLong):
+            P.build_subsequence(self.net, 0, 0, 1, [P.Page(KOBBY, "x" * 400)], WHEN)
+
+    def test_max_length_fits(self):
+        slot = P.slot_of_batch(1, KOBBY & 0xF)
+        room = P.max_message_codewords(slot) - 2  # minus the 2 header codewords
+        chars = room * 18 // 7 - 1  # minus EOM
+        P.build_subsequence(self.net, 0, 0, 1, [P.Page(KOBBY, "y" * chars)], WHEN)
+
+    def test_timing(self):
+        t = datetime.datetime(2026, 12, 4, 18, 37, 25, tzinfo=datetime.timezone.utc).timestamp()
+        cycle, ssn, start = P.subsequence_at(t)
+        self.assertEqual((cycle, ssn), (37, 2))
+        self.assertEqual(start % 12, 0)
+        self.assertEqual(P.next_subsequence_start(t) - start, 12)
+
+
+class TestLoopback(unittest.TestCase):
+    """Transmit -> (noise) -> receive with the reference receiver."""
+
+    def run_loop(self, pages, channel=1, sample_rate=200e3, if_offset=0.0, snr_db=None, lsb=False):
+        net = P.Network(operator=5, paging_area=9)
+        bits = P.build_subsequence(net, 41, 3, channel, pages, WHEN)
+        mod = modem.Modulator(sample_rate, if_offset)
+        iq = np.concatenate(list(mod.modulate_chunks(bits)))
+        if snr_db is not None:
+            rng = np.random.default_rng(7)
+            sigma = 10 ** (-snr_db / 20) / np.sqrt(2)
+            iq = iq + (rng.normal(0, sigma, iq.size) + 1j * rng.normal(0, sigma, iq.size)).astype(np.complex64)
+        freq = modem.discriminate(iq, sample_rate, if_offset)
+        return rx.decode(freq, channel, lsb_first_chars=lsb)
+
+    def test_clean(self):
+        page = P.Page(KOBBY, "Bonjour Kobby! éàù 0123", number=7)
+        batches = self.run_loop([page])
+        self.assertEqual(len(batches), 16)
+        self.assertEqual([b.batch for b in batches], list(range(16)))
+        self.assertTrue(all(b.operator == 5 and b.paging_area == 9 and b.country == 8 for b in batches))
+        self.assertTrue(all((b.cycle, b.ssn) == (41, 3) for b in batches))
+        n = batches[13]
+        self.assertEqual(n.initial_addresses, [629])
+        self.assertEqual(len(n.messages), 1)
+        msg = n.messages[0]
+        self.assertEqual((msg.address, msg.number, msg.category), (KOBBY, 7, "alpha"))
+        self.assertEqual(msg.text, page.text)
+        self.assertEqual(sum(len(b.messages) for b in batches), 1)
+
+    def test_noisy_if_offset_other_channel(self):
+        pages = [P.Page(KOBBY, "noise test"), P.Page(0x00ABCD, "12-34", category="numeric")]
+        batches = self.run_loop(pages, channel=6, sample_rate=1e6, if_offset=150e3, snr_db=12)
+        msgs = {m.address: m for b in batches for m in b.messages}
+        self.assertEqual(msgs[KOBBY].text, "noise test")
+        self.assertEqual(msgs[0x00ABCD].text, "12-34")
+
+    def test_lsb_first_option(self):
+        batches = self.run_loop([P.Page(KOBBY, "LSB", lsb_first_chars=True)], lsb=True)
+        self.assertEqual(batches[13].messages[0].text, "LSB")
+
+    def test_occupied_bandwidth_fits_channel(self):
+        bits = P.build_subsequence(P.Network(), 0, 0, 1, [P.Page(KOBBY, "x" * 50)], WHEN)
+        iq = modem.Modulator(200e3).modulate(bits)
+        spec = np.abs(np.fft.fftshift(np.fft.fft(iq))) ** 2
+        f = np.fft.fftshift(np.fft.fftfreq(iq.size, 1 / 200e3))
+        c = np.cumsum(spec) / spec.sum()
+        self.assertLess(f[np.searchsorted(c, 0.995)] - f[np.searchsorted(c, 0.005)], 12.5e3)  # 99 % within 12.5 kHz
+        self.assertLess(spec[np.abs(f) > 12.5e3].sum() / spec.sum(), 1e-4)  # < -40 dB outside the 25 kHz channel
+
+    def test_phase_continuity_between_chunks(self):
+        mod = modem.Modulator(200e3)
+        bits = P.build_subsequence(P.Network(), 0, 0)
+        iq = np.concatenate(list(mod.modulate_chunks(bits, chunk_symbols=777)))
+        step = np.abs(np.angle(iq[1:] * np.conj(iq[:-1])))
+        self.assertLess(step.max(), 2 * np.pi * 6000 / 200e3)
+
+
+if __name__ == "__main__":
+    unittest.main()
