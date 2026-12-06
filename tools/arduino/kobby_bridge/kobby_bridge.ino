@@ -49,6 +49,10 @@ void setup() {
   }
   Serial.begin(BAUD);  // PC side at the same rate, so a DOS program's timing is preserved
   pager.begin(BAUD);
+  // The pager's TX idles low and only drives one way: it needs a pull-up to show
+  // its high bits (measured with kobby_scope). SoftwareSerial only enables the
+  // pull-up in normal mode, so do it here for inverted mode too.
+  pinMode(PAGER_RX_PIN, INPUT_PULLUP);
   pager.listen();
 }
 
