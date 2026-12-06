@@ -59,6 +59,7 @@ class Logger:
         if note:
             self.flush()
             self.emit(f"{time.monotonic() - self.start:8.3f}  {direction}  {note}")
+            self.dir = None  # restart the timestamp for the next bytes
 
     def flush(self):
         if self.buf:

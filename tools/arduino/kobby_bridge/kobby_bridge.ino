@@ -21,7 +21,12 @@
 #include <SoftwareSerial.h>
 
 const long BAUD = 1200;           // pager side; NEC UCP uses 1200 bit/s
-const bool INVERT = true;         // set false if the pads measure idle-high after all
+// Inverted (idle-low) by default; build with -DINVERT_LOGIC=0 for normal polarity:
+//   arduino-cli compile --fqbn arduino:avr:uno --build-property build.extra_flags=-DINVERT_LOGIC=0 ...
+#ifndef INVERT_LOGIC
+#define INVERT_LOGIC 1
+#endif
+const bool INVERT = INVERT_LOGIC;
 const uint8_t PAGER_RX_PIN = 10;  // from pager TX
 const uint8_t PAGER_TX_PIN = 11;  // to pager RX
 
@@ -35,6 +40,13 @@ void activity() {
 
 void setup() {
   pinMode(LED_BUILTIN, OUTPUT);
+  // Show the polarity at power-up: 1 blink = inverted, 2 blinks = normal.
+  for (int i = 0; i < (INVERT ? 1 : 2); i++) {
+    digitalWrite(LED_BUILTIN, HIGH);
+    delay(250);
+    digitalWrite(LED_BUILTIN, LOW);
+    delay(250);
+  }
   Serial.begin(BAUD);  // PC side at the same rate, so a DOS program's timing is preserved
   pager.begin(BAUD);
   pager.listen();
