@@ -103,20 +103,41 @@ def main():
     ap.add_argument("port")
     ap.add_argument("--listen", action="store_true", help="record only, don't send STX")
     ap.add_argument("--tries", type=int, default=3)
+    ap.add_argument("--wait", type=float, default=0,
+                    help="open the port (resetting the Uno) first, then record for this many seconds while "
+                         "the pager is powered on, then send. Opening the port later knocks the pager out of "
+                         "programming mode.")
     ap.add_argument("--polarity", choices=("normal", "inverted", "both"), default="both",
                     help="how to send STX (default: alternate both)")
     args = ap.parse_args()
     fd = open_port(args.port)
     time.sleep(2.0)  # Uno reset on open
     termios.tcflush(fd, termios.TCIFLUSH)
+    if args.wait:
+        print(f"Uno ready. Power the pager off and on NOW; recording for {args.wait:.0f} s...", flush=True)
+        end = time.monotonic() + args.wait
+        while time.monotonic() < end:
+            os.write(fd, b"r")
+            lines = read_lines(fd, "D")
+            if any(ln.startswith("E ") for ln in lines):
+                print(f"activity at {args.wait - (end - time.monotonic()):.1f} s:")
+                show(lines)
+        print("sending now", flush=True)
     modes = {"normal": [b"g"], "inverted": [b"G"], "both": [b"G", b"g"]}[args.polarity]
+    if args.polarity == "both":  # all inverted tries first, normal ones only if those fail
+        modes = [b"G"]
     for n in range(args.tries):
         for m in modes:
             os.write(fd, b"r" if args.listen else m)
             print(f"try {n + 1}" + ("" if args.listen else f", STX sent {'inverted' if m == b'G' else 'normal'}") + ":")
             show(read_lines(fd, "D"))
             time.sleep(0.5)
-        continue
+    if args.polarity == "both" and not args.listen:
+        for n in range(args.tries):
+            os.write(fd, b"g")
+            print(f"try {n + 1}, STX sent normal:")
+            show(read_lines(fd, "D"))
+            time.sleep(0.5)
     os.close(fd)
 
 

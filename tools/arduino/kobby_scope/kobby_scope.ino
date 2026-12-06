@@ -14,7 +14,7 @@ const int MAX_EDGES = 200;
 unsigned long t[MAX_EDGES];
 uint8_t lv[MAX_EDGES];
 
-bool inverted = false;
+bool inverted = true;  // the pager's TX idles low, so start idle-low
 
 void sendFrame(uint8_t byte7) {
   // 7 data bits LSB first, even parity, 1 stop: the same frame as 8N1 with parity in bit 7.
@@ -62,7 +62,7 @@ void capture() {
 void setup() {
   pinMode(IN_PIN, INPUT);
   pinMode(OUT_PIN, OUTPUT);
-  digitalWrite(OUT_PIN, HIGH);  // idle
+  digitalWrite(OUT_PIN, inverted ? LOW : HIGH);  // idle
   Serial.begin(115200);
   Serial.println("kobby_scope ready");
 }
