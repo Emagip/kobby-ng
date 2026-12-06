@@ -6,7 +6,7 @@ An **ERMES** paging transmitter for HackRF / PortaPack, written to bring a 1990s
 As far as I can tell this is the first open-source ERMES *encoder*. Public tools only decode ERMES.
 Everything is built from the ETSI standard ETS 300 133 (free from etsi.org).
 
-## Status (v0.1.0)
+## Status (v0.3.0)
 
 | | |
 |---|---|
@@ -14,7 +14,8 @@ Everything is built from the ETSI standard ETS 300 133 (free from etsi.org).
 | Live TX via `hackrf_transfer`, IQ files (cs8 / PortaPack .C16 / cf32) | ✅ generates about 14× faster than real time at 2 Msps |
 | Reference receiver / capture decoder (`ermes_rx.py`) | ✅ for checking real transmissions with an RTL-SDR |
 | NEC UCP .ROM decoder (`necrom.py`) | ✅ PA3E6-1B codeplug map recovered ([docs](docs/NEC_PA3E6-1B_CODEPLUG.md)) |
-| **Received by the real pager** | ❓ not yet: the operator code is unknown, use `sweep` |
+| **Received by the real pager** | ✅ 2026-12-06: alphanumeric pages on both of a Kobby's addresses (personal and `INF:` information service) |
+| Reading the pager's settings (Arduino bridge + NEC UCP in DOSBox-X) | ✅ [how](docs/NEC_PA3E6-1B_CODEPLUG.md#reading-a-pager-confirmed-2026-12-06) |
 | Long (multi-batch) messages, group calls, over-the-air programming | not yet |
 
 ## Quick start
@@ -23,17 +24,15 @@ Everything is built from the ETSI standard ETS 300 133 (free from etsi.org).
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # or use system numpy
 python3 -m unittest discover -s tests
 
-# how the pager is addressed (sticker 00275D = initial address 629, batch N)
-tools/kobby_tx.py info --address 0x00275D
+# 1. find the real address and operator code: read the pager (see docs/NEC_PA3E6-1B_CODEPLUG.md).
+#    The label sticker is the factory address; Kobby programmed its own (operator code 3).
+tools/kobby_tx.py info --address 0x357F44 --operator 3
 
-# dry run (no RF): see what a sweep would send
-tools/kobby_tx.py sweep --address 0x00275D --operators 0-7 --dwell 60
+# 2. send a page
+tools/kobby_tx.py page --address 0x357F44 --operator 3 --text "Salut depuis 2026" --hackrf
 
-# live: find the operator code. Each step pages "OPx PAy", so the message on screen tells you which code worked
-tools/kobby_tx.py sweep --address 0x00275D --operators 0-7 --dwell 60 --hackrf
-
-# then send real messages with the code you found
-tools/kobby_tx.py page --address 0x00275D --operator 3 --text "Salut depuis 2026" --hackrf
+# can't read the pager? sweep instead; each step pages "OPx PAy" so the screen says which code worked
+tools/kobby_tx.py sweep --address 0x357F44 --operators 0-7 --channel all --hnl-safe --hackrf
 ```
 
 Power on the pager while the transmitter is running. A pager that has been off-network for a long time scans before it
@@ -56,6 +55,8 @@ tools/ermes_rx.py cap.cu8 --sample-rate 1e6
 To cross-check with a decoder that is independent of this code, feed PDW (Windows/Wine) the FM-discriminator audio.
 
 ## Things to try when the pager stays silent
+0. **Read the pager first.** The sticker in the battery compartment may not be the programmed address: on the unit
+   this was tested with, the sticker said `00275D` and the pager answered to a different address. Sweeps can't find that.
 1. `sweep --operators 0-7 --channel all --hnl-safe --ssi time`: the operator code is the main unknown. The country (08)
    and zone (2) are France's E.212 code. This sends all 16 channels at once and holds each code through a minute the pager
    must be awake in whatever its battery-saving setting (`info` lists them; :21 and :53 for address 0x00275D). That makes

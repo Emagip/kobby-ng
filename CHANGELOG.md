@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.3.0 (2026-12-06)
+- **First pages received by a real Kobby pager**, on its personal address (shown as `01:text<`) and on its
+  information-service address (`INF:text<`). The pager draws `<` as its end-of-message mark.
+- Programming port: `tools/arduino/kobby_bridge` (inverted 1200 7E1 bridge with a pull-up), `kobby_scope` +
+  `port_scope.py` (timing probe), `pager_serial.py` (listener), `run_ucp.sh` + `ucp_proxy.py` (NEC UCP in DOSBox-X,
+  logged, read-only guard).
+- Read-out findings: the programmed address differs from the label sticker; operator code 3; data stored XOR 0xAA;
+  UCP handshake STX/ACK, `A` -> entry code `p`, `D`/`H` dump Intel HEX.
+
 ## v0.2.1 (2026-12-04)
 - Fix: with `--channel all`, live HackRF output had gaps (about 3-7 % of the time). hackrf_transfer
   buffers only about 0.25 s, less than the time to compute a second of 16-channel signal, so the radio
