@@ -57,12 +57,13 @@ def decode(initial: int, edges: list, bit_us: float, end_us: float) -> list:
         return lvl
 
     frames, i = [], 0
-    falls = [et for et, el in edges if el == 0]
+    idle = initial  # start bits leave the idle level: falls when idle high, rises when idle low
+    falls = [et for et, el in edges if el != idle]
     t_next = -1.0
     for f in falls:
         if f < t_next:
             continue
-        bits = [level_at(f + bit_us * (k + 1.5)) for k in range(9)]
+        bits = [level_at(f + bit_us * (k + 1.5)) ^ (1 - idle) for k in range(9)]
         value = sum(b << k for k, b in enumerate(bits[:8]))
         frames.append((f, value, bits[8]))
         t_next = f + bit_us * 9.5
@@ -102,15 +103,20 @@ def main():
     ap.add_argument("port")
     ap.add_argument("--listen", action="store_true", help="record only, don't send STX")
     ap.add_argument("--tries", type=int, default=3)
+    ap.add_argument("--polarity", choices=("normal", "inverted", "both"), default="both",
+                    help="how to send STX (default: alternate both)")
     args = ap.parse_args()
     fd = open_port(args.port)
     time.sleep(2.0)  # Uno reset on open
     termios.tcflush(fd, termios.TCIFLUSH)
+    modes = {"normal": [b"g"], "inverted": [b"G"], "both": [b"G", b"g"]}[args.polarity]
     for n in range(args.tries):
-        os.write(fd, b"r" if args.listen else b"g")
-        print(f"try {n + 1}:")
-        show(read_lines(fd, "D"))
-        time.sleep(0.5)
+        for m in modes:
+            os.write(fd, b"r" if args.listen else m)
+            print(f"try {n + 1}" + ("" if args.listen else f", STX sent {'inverted' if m == b'G' else 'normal'}") + ":")
+            show(read_lines(fd, "D"))
+            time.sleep(0.5)
+        continue
     os.close(fd)
 
 
