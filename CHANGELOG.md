@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.4.0 (2026-12-06)
+- **Pager programmer** (`necpager/`, `tools/kobby_prog.py`): reads the pager through the Uno bridge without NEC's
+  software, shows and edits all 88 settings from NEC's ROM map (one tab per group in the Tkinter GUI, or
+  `show`/`set` on the command line), and writes them back. Writing follows the protocol recovered from UCPV671.EXE
+  (`E` function area with checksum, `G` messages, 16-byte Intel HEX records XOR 0xAA, 50 ms apart) and verifies by
+  reading back. Only changed areas are written; the remote area, password and model code never are. Automatic
+  backups before every write. Tested against a simulated pager (`necpager/fakepager.py`); not yet on the real one.
+- `docs/PA3E6-1B_SETTINGS.md`: every setting, its values and NEC's default.
+- `necrom.py`: decodes the apostrophe (entry codes now read `'p'`); the cipher moved to `necpager/cipher.py`, with an
+  encoder.
+- `kobby_prog.py from-log`: rebuild a pager image from a `ucp_proxy.py` log.
+
 ## v0.3.0 (2026-12-06)
 - **First pages received by a real Kobby pager**, on its personal address (shown as `01:text<`) and on its
   information-service address (`INF:text<`). The pager draws `<` as its end-of-message mark.

@@ -6,7 +6,7 @@ An **ERMES** paging transmitter for HackRF / PortaPack, written to bring a 1990s
 As far as I can tell this is the first open-source ERMES *encoder*. Public tools only decode ERMES.
 Everything is built from the ETSI standard ETS 300 133 (free from etsi.org).
 
-## Status (v0.3.0)
+## Status (v0.4.0)
 
 | | |
 |---|---|
@@ -16,6 +16,7 @@ Everything is built from the ETSI standard ETS 300 133 (free from etsi.org).
 | NEC UCP .ROM decoder (`necrom.py`) | ✅ PA3E6-1B codeplug map recovered ([docs](docs/NEC_PA3E6-1B_CODEPLUG.md)) |
 | **Received by the real pager** | ✅ 2026-12-06: alphanumeric pages on both of a Kobby's addresses (personal and `INF:` information service) |
 | Reading the pager's settings (Arduino bridge + NEC UCP in DOSBox-X) | ✅ [how](docs/NEC_PA3E6-1B_CODEPLUG.md#reading-a-pager-confirmed-2026-12-06) |
+| Pager programmer (`kobby_prog.py`: read, edit, write, GUI) | reading ✅; writing tested on a simulated pager only, not yet on the real one |
 | Long (multi-batch) messages, group calls, over-the-air programming | not yet |
 
 ## Quick start
@@ -34,6 +35,23 @@ tools/kobby_tx.py page --address 0x357F44 --operator 3 --text "Salut depuis 2026
 # can't read the pager? sweep instead; each step pages "OPx PAy" so the screen says which code worked
 tools/kobby_tx.py sweep --address 0x357F44 --operators 0-7 --channel all --hnl-safe --hackrf
 ```
+
+### Read and change the pager's settings
+
+Needs the Uno bridge (`tools/arduino/kobby_bridge`, wiring in
+[the codeplug doc](docs/NEC_PA3E6-1B_CODEPLUG.md#reading-a-pager-confirmed-2026-12-06)) and NEC's map
+`ERM1BV3.ROM` from UCP v6.71 (not included; give it once with `--rom`).
+The settings are listed in [docs/PA3E6-1B_SETTINGS.md](docs/PA3E6-1B_SETTINGS.md).
+
+```sh
+tools/kobby_prog.py --rom ~/nec671/ERM1BV3.ROM gui        # or, without a window:
+tools/kobby_prog.py read -o pager.bin                     # open the port, THEN switch the pager on
+tools/kobby_prog.py set pager.bin TMDSP=Provided "PREFORM00=  BONJOUR" -o new.bin
+tools/kobby_prog.py write new.bin                         # reads, backs up, lists changes, asks, writes, verifies
+```
+
+Every read and every pre-write state is saved to `~/.local/share/kobby-ng/backups/`. Only the function area
+(0x00-0x2B, checksum recomputed) and the messages (0x40-0xEF) are ever written, as NEC's programmer does.
 
 Power on the pager while the transmitter is running. A pager that has been off-network for a long time scans before it
 locks, which is why `page` sends `--lead` seconds (default 24) of network-only signal before the message.
@@ -85,10 +103,13 @@ LO leakage stays off-channel. Keep the antenna off or use an attenuator, with th
 | `ermes/rx.py` | reference receiver |
 | `tools/kobby_tx.py` | transmitter CLI |
 | `tools/ermes_rx.py` | capture decoder |
+| `necpager/` | pager programmer: ROM-map parser (`rommap`), serial protocol (`link`), GUI, simulated pager |
+| `tools/kobby_prog.py` | pager programmer CLI and GUI launcher |
 | `tools/necrom.py` | NEC UCP .ROM decoder |
 | `tools/pager_serial.py` | programming-port listener (read-only by default) |
 | `tools/arduino/kobby_bridge/` | Arduino sketch: USB to inverted-TTL serial bridge for the programming port |
 | [RESEARCH.md](RESEARCH.md) | the pager, the protocol, history, hacks, sources |
 | [docs/NEC_PA3E6-1B_CODEPLUG.md](docs/NEC_PA3E6-1B_CODEPLUG.md) | pager memory map from NEC's programmer |
+| [docs/PA3E6-1B_SETTINGS.md](docs/PA3E6-1B_SETTINGS.md) | every pager setting and its values |
 
 Sister project: [moto-ng](https://github.com/Emagip/moto-ng) (Motorola Memo Express / France Télécom Tatoo, POCSAG).

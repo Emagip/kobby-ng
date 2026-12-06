@@ -12,33 +12,13 @@ from groups that are not solved yet come out as '?'.
 """
 
 import argparse
+import os
 import sys
 
-# group (cipher byte >> 2) -> XOR key
-KEYS = {
-    0x02: 0x29, 0x08: 0x29, 0x09: 0x53, 0x0A: 0x78, 0x0B: 0x74, 0x0C: 0x5B,
-    0x0D: 0x57, 0x0E: 0x5C, 0x0F: 0x50, 0x10: 0x1F, 0x11: 0x13, 0x12: 0x38,
-    0x13: 0x34, 0x14: 0x1B, 0x15: 0x17, 0x16: 0x1C, 0x17: 0x70, 0x19: 0x53,
-    0x1A: 0x58, 0x1B: 0x54, 0x1C: 0x5B, 0x1D: 0x57, 0x1F: 0x30,
-}
-# Single bytes that do not follow their group's key. 0x61/0x63 look like halves of
-# Shift-JIS brackets around titles and stay unknown.
-SINGLE = {0x7B: "G"}
-PASSTHROUGH = {0x0A, 0x0D}
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, ROOT)
 
-
-def decode(data: bytes, unknown: str = "?") -> str:
-    out = []
-    for c in data:
-        if c in PASSTHROUGH:
-            out.append(chr(c))
-        elif c in SINGLE:
-            out.append(SINGLE[c])
-        elif c >> 2 in KEYS:
-            out.append(chr(c ^ KEYS[c >> 2]))
-        else:
-            out.append(unknown)
-    return "".join(out)
+from necpager.cipher import decode  # noqa: E402
 
 
 def main():
