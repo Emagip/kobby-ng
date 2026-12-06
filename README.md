@@ -85,6 +85,8 @@ LO leakage stays off-channel. Keep the antenna off or use an attenuator, with th
 | `tools/kobby_tx.py` | transmitter CLI |
 | `tools/ermes_rx.py` | capture decoder |
 | `tools/necrom.py` | NEC UCP .ROM decoder |
+| `tools/pager_serial.py` | programming-port listener (read-only by default) |
+| `tools/arduino/kobby_bridge/` | Arduino sketch: USB to inverted-TTL serial bridge for the programming port |
 | [RESEARCH.md](RESEARCH.md) | the pager, the protocol, history, hacks, sources |
 | [docs/NEC_PA3E6-1B_CODEPLUG.md](docs/NEC_PA3E6-1B_CODEPLUG.md) | pager memory map from NEC's programmer |
 
