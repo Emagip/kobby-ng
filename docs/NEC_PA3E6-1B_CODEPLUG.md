@@ -88,3 +88,28 @@ Each byte is substituted through a fixed table. The table is mostly made of grou
 that share one XOR key; CR and LF are left alone. A few bytes break the pattern, for example `0x7B` = `G`. It was solved
 from known plaintext: hex digits, `bit_rate`, `parity`, `data_bit`, `stop_bit`, `6250bps`, `PA3E6`. A handful of bytes,
 probably Shift-JIS punctuation, are still unknown and print as `?`.
+
+## Reading a pager (confirmed 2026-12-06)
+
+Hardware: `tools/arduino/kobby_bridge` on an Uno. The port is **inverted TTL serial, 1200 bit/s 7E1**. The pager's
+TX idles low and **needs a pull-up**: without one the line sits at 0 V and looks dead. Feed its RX through a divider
+(1 kΩ / 2.2 kΩ from a 5 V board). The presence pin needs 3.3 V to get the three programming-mode beeps. Open the serial
+port *before* switching the pager on: opening it resets the Uno, and the resulting break drops the pager out of
+programming mode.
+
+Software: NEC's UCP v6.71 in DOSBox-X (`tools/run_ucp.sh DIR proxy`) through `tools/ucp_proxy.py`, which raises
+CTS/DSR, converts parity and logs the exchange. Handshake, from the disassembly and the log:
+
+| PC | Pager | |
+|---|---|---|
+| `02` STX | `06` ACK | a garbled STX gets `15` NAK |
+| `41` `A` | `70` `p` | entry code; must match the .ROM file's (`'p'` for ERM1BV2/V3) |
+| `70` `p` | `06` | |
+| `44` `D` | `06` + Intel HEX 0x00-0x3F + `:00000001FF` | function area |
+| `48` `H` | `06` + Intel HEX 0x40-0xEF + `:00000001FF` | preformed messages |
+
+The pager stores every byte **XOR 0xAA** (zone 2 reads as `A8`, an empty message byte as `55`). The UCP's saved data
+file (F8) uses the same scrambling as the .ROM files: `tools/necrom.py FILE` decodes it.
+
+**The sticker address is not necessarily the programmed one.** One Kobby unit's labels read `00275D` while its
+ADDRESS1 was a different address set by the operator (with operator code 3). Read the pager before sweeping.

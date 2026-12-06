@@ -21,3 +21,6 @@ __pycache__/
 
 # Serial session logs
 *.log
+
+# Pager read-outs (personal data, kept local)
+/GOODREAD
