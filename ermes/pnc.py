@@ -68,7 +68,9 @@ class Event:
 # --- building calls --------------------------------------------------------------------
 
 def individual(page: P.Page) -> Call:
-    return Call([Part(page.initial_address, page.batch, P.page_codewords(page), page.text, page.external)],
+    words = P.page_codewords(page)
+    text = page.text if len(page.text) <= 40 else page.text[:37] + "..."
+    return Call([Part(page.initial_address, page.batch, words, f"{text!r}, {len(words)} codewords", page.external)],
                 f"{page.address:06X} #{page.number}")
 
 

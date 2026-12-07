@@ -165,7 +165,15 @@ def call_job(args, numbering, text=None, address=None) -> Job:
     if getattr(args, "long", False):
         return Job(f"{address:06X} #{page.number} long", lambda ch: pnc.long_message(page, args.part_chars),
                    text, not args.once)
-    return Job(f"{address:06X} #{page.number}", lambda ch: pnc.individual(page), text, not args.once)
+    once = args.once
+    if not once and not getattr(args, "repeat", False):
+        # Repeating gives a short page several chances, but a message longer than one
+        # batch repeated every 12 s fills the pager's memory with copies.
+        room = P.max_message_codewords(P.slot_of_batch(args.channels[0], page.batch))
+        if len(P.page_codewords(page)) > room:
+            once = True
+            print(f"note: {len(text)} characters is more than one batch holds; sending it once (--repeat to override)")
+    return Job(f"{address:06X} #{page.number}", lambda ch: pnc.individual(page), text, not once)
 
 
 def subsequences(seconds: float) -> int:
@@ -473,7 +481,7 @@ def parse_request(line: str, args, numbering) -> Job:
     req = argparse.Namespace(**vars(args))
     req.numeric = req.tone = req.data = req.long = req.urgent = req.no_number = False
     req.group, req.home, req.charset, req.alert, req.once = None, None, None, 0, False
-    req.lsb_chars, req.part_chars = False, 300
+    req.lsb_chars, req.part_chars, req.repeat = False, 300, False
     if line.startswith("{"):
         data = json.loads(line)
         address = int(str(data["address"]), 0)
@@ -667,6 +675,8 @@ def add_message(p, default_text):
                    help="the receiver is roaming: its home network ZONE,COUNTRY,OPERATOR (sets the external bit)")
     g.add_argument("--charset", type=int, help="additional character set number 0-31 (sent in the AIF)")
     g.add_argument("--once", action="store_true", help="send the call once instead of every subsequence")
+    g.add_argument("--repeat", action="store_true",
+                   help="repeat the call every subsequence even when it is longer than one batch")
 
 
 def add_radio(p):
