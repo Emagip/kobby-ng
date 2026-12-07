@@ -163,8 +163,9 @@ def call_job(args, numbering, text=None, address=None) -> Job:
         key = f"group {'+'.join(f'{m[0]:06X}' for m in members)} CTAP {ctap}"
         return Job(key, lambda ch: pnc.group_call(members, page, ctap, ch), text, not args.once)
     if getattr(args, "long", False):
+        # sent once unless --repeat: a repeated long message only fills the pager's memory
         return Job(f"{address:06X} #{page.number} long", lambda ch: pnc.long_message(page, args.part_chars),
-                   text, not args.once)
+                   text, getattr(args, "repeat", False) and not args.once)
     once = args.once
     if not once and not getattr(args, "repeat", False):
         # Repeating gives a short page several chances, but a message longer than one
