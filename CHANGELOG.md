@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.5.1 (2026-12-07)
+- **Documentation rewritten.**
+  - New README.
+  - [docs/ERMES.md](docs/ERMES.md): the protocol explained, with a worked example.
+  - [docs/TOOLS.md](docs/TOOLS.md): every command and option.
+  - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): the code.
+  - [docs/PROGRAMMING_PORT.md](docs/PROGRAMMING_PORT.md): wiring and the read/write protocol.
+  - RESEARCH.md is now a findings log.
+- `kobby_tx.py --operator` defaults to 3, the code read from a Kobby pager.
+- Examples use a made-up address (`0x123456`) instead of a real pager's.
+- The remote-programming tables moved to `ermes/protocol.py`, which removes a lazy import in the receiver.
+- `.gitignore`: pager images (`/*.bin`) and the downloaded ETSI PDFs (`/spec/`).
+
 ## v0.5.0 (2026-12-07)
 - **Network controller** (`ermes/pnc.py`), following ETS 300 133-4 clause 10. It keeps one stream of message codewords
   flowing through consecutive batches and subsequences:

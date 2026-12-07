@@ -1,0 +1,236 @@
+# Code guide
+
+How the code is organised, how data flows through it, and how to extend it. For the protocol itself see
+[ERMES.md](ERMES.md); for the command-line tools see [TOOLS.md](TOOLS.md).
+
+The only dependency is **numpy** (plus Tkinter for the programmer's window). Everything is plain Python 3.8+.
+
+```
+ermes/          the ERMES air interface: a library, no I/O
+  bch.py          BCH(30,18) encoder and 2-error decoder
+  charset.py      alphanumeric (table B.3) and numeric (B.1) character sets
+  protocol.py     constants, timing, Network/Page, SI/SSI, message encoding, stateless batch builder
+  pnc.py          network controller: schedules calls into a message stream across batches
+  modem.py        4-FSK modulator (1 or 16 channels), FM discriminator, IQ file formats
+  rx.py           reference receiver: samples -> batches -> messages
+necpager/       NEC pager programming (PA3E6-1B "Kobby")
+  cipher.py       NEC UCP file scrambling (.ROM maps, saved data files)
+  rommap.py       parses NEC's ROM map into Field objects (bit layout, values, labels)
+  link.py         serial protocol of the programming port (read, write, verify)
+  app.py          backups, diffs, safety checks shared by the CLI and the GUI
+  gui.py          Tkinter editor
+  fakepager.py    simulated pager on a pseudo-terminal (tests)
+tools/          command-line programs (see TOOLS.md) and Arduino sketches
+tests/          unittest suites; python3 -m unittest discover -s tests
+```
+
+---
+
+## 1. From a page to radio samples
+
+```
+Page ──► pnc.individual() / long_message() / group_call() ──► Call (Parts: IA + codewords)
+                                                                │
+Network (OPID, PA, FSI…) ──► pnc.Controller(net, channel) ◄─────┘  submit()
+                                │  build_subsequence(cycle, ssn, local_time)
+                                ▼
+                     75 000 bits (16 batches) per 12 s
+                                │
+                                ▼
+          modem.Modulator / MultiModulator ──► complex samples ──► to_cs8() ──► hackrf_transfer / file
+```
+
+`tools/kobby_tx.py` drives this loop. For each 12-second subsequence it computes the UTC cycle and subsequence
+number, submits any calls that are due, asks each channel's controller for the bits, modulates them and writes the
+samples.
+
+### `ermes/bch.py`
+- `encode(info18) -> codeword30`: systematic, information bits first.
+- `decode(codeword30) -> (info18, corrected)`: corrects up to two errors with a syndrome table (all 465 one- and
+  two-bit patterns). Returns `(None, -1)` when it can't.
+
+### `ermes/charset.py`
+- `encode_alpha(text) -> [7-bit codes]` folds characters the table lacks (é stays é, ê becomes e, € becomes E) and
+  turns `\n` into CR LF.
+- `encode_numeric(text)` raises on characters outside `0-9 / space U - . %`.
+
+### `ermes/protocol.py`
+Pure functions and two dataclasses.
+
+- **Timing:** `channel_frequency(n)`, `batch_in_slot(channel, slot)` / `slot_of_batch(channel, batch)` (the Figure 3
+  shift), `slot_length(slot)`, `slot_offset_seconds(slot)`, `subsequence_at(epoch) -> (cycle, ssn, start)`.
+- **`Network`:** what every batch's system information says (zone, country, operator, paging area, FSI, ETI, BAI),
+  plus `ssi_mode`.
+- **`Page`:** one message to one receiver: `address` (22-bit local), `text`, `category`
+  (`tone|numeric|alpha|data`), `number`, `urgent`, `alert`, `home` (a roaming receiver's home OPID tuple), `charset`.
+  Its properties `initial_address` and `batch` split the address.
+- **System information:** `system_information()` gives the two SI words; `supplementary_information()` the SSI word for
+  a given SSIT; `ssit_for()` steps SSIT 0-12 batch by batch.
+- **Messages:**
+  - `header()` builds the 36-bit header.
+  - `data_bits(category, codes, final=…)` packs characters and adds the terminator and filler (`final=False` for the
+    middle parts of long messages).
+  - `encode_message(head, prefix_bits, data_bits)` produces the BCH codewords: header, OPID/AIF zero-padded to a
+    codeword, then data.
+  - `page_codewords(page)` is the usual entry point. It adds the AIF for a character set and the OPID for roaming
+    receivers.
+- **Stateless builder:** `build_batch()` / `build_subsequence(net, cycle, ssn, channel, pages, local_time)` place each
+  page in its own batch and raise `MessageTooLong` if it doesn't fit. Kept as the simple reference; the controller
+  produces identical bits for short pages (tested).
+- Also here: `interleave()` (depth 9, column by column) and `words_to_bits()`.
+
+### `ermes/pnc.py`: the network controller
+A **`Call`** is a list of **`Part`**s. Each part is an initial address to send in a given batch (or none, for the text
+of a group call) plus the codewords of one addressed message. Builders:
+
+| Builder | Parts |
+|---|---|
+| `individual(page)` | one part, any length |
+| `long_message(page, part_chars)` | one part per piece; each waits for a later batch than the previous (`new_batch`) |
+| `group_call(members, page, ctap, channel)` | one CTAP pointer message per member, sorted by when their batches come up on `channel`; then the text to the CTA with no IA |
+| `remote_programming(address, number, what, function, …)` | one part, header + AIF |
+| `retransmit_number(address, number)` | one part, header only |
+
+**`Controller(net, channel)`** holds a `stream`: a deque of message codewords waiting to go out. For every batch
+(`build_batch`):
+1. Walk the pending calls. A part whose batch is this batch gets its initial address into this batch's address
+   partition, and its codewords (wrapped in delimiters) are appended to the stream.
+   - A part is held back while the stream ahead of it is longer than `MAX_BACKLOG` (1500 codewords, about 9 s), so its
+     message still starts within the 12 s the receiver waits.
+   - A call is done when all its parts are queued; `pending(label)` tells whether a call is still waiting.
+2. Size the partitions (I, J, K), write PR, SYN, SI (setting ETI when a roaming receiver's IA is in this batch), SSI,
+   the sorted initial addresses and the APTs.
+3. Fill the message partition from the head of the stream, then with delimiters. Whatever doesn't fit stays in the
+   stream and opens the next batch's message partition: that is §10.5 continuation.
+
+`events` records what was scheduled when (seconds since the controller started). `tools/kobby_tx.py -v` prints it.
+**Use one controller per channel**: channels have different batch orders, so their streams differ.
+
+### `ermes/modem.py`
+- **`Modulator(sample_rate, if_offset, amplitude)`:**
+  - Bits become levels −3/−1/+1/+3 at 16 samples per symbol (50 kHz).
+  - A Gaussian filter (3.9 kHz at −3 dB) shapes them; they are repeated up to the output rate, offset by
+    `if_offset` and integrated into phase.
+  - It is streaming: `modulate_chunks()` keeps the filter history and phase, so 1-second chunks join seamlessly.
+- **`MultiModulator(offsets, …)`:**
+  - Several channels, each modulated at a 500 kHz composite rate at its offset from the group centre, then summed.
+  - Schroeder start phases keep the peak power down, since the channels carry near-identical data.
+  - The sum is interpolated to the output rate with a polyphase FIR. All 16 channels at 2 Msps run several times
+    faster than real time.
+- **`discriminate(iq, rate, if_offset)`:** mixes one channel to 0 Hz, decimates in boxcar stages to 200/100/50 kHz,
+  rejects neighbours with an 11 kHz FIR, and returns instantaneous frequency in Hz at 50 kHz.
+- **Formats:** `to_cs8` (hackrf_transfer), `to_cs16` (PortaPack `.C16`), `to_cf32`; `load_iq` also reads `cu8`
+  (rtl_sdr).
+
+The signal is generated `if_offset` (default 250 kHz) above the HackRF's tuned frequency, so the HackRF's LO leakage
+and DC spike fall outside the ERMES channels.
+
+---
+
+## 2. From samples back to messages: `ermes/rx.py`
+
+```
+frequency samples ─► find_sync() ─► decode_batch() per sync ─► link_batches() ─► Batch.messages
+                                                                                 │
+                                              assemble_long(), resolve_group_calls()
+```
+
+1. **`find_sync`:** correlates the frequency signal with the preamble + sync-word template, normalised by local
+   energy. Peaks at least one batch apart are batch starts.
+2. **`decode_batch`:**
+   - Scales the level slicer from the preamble (whose symbols are only ±3), slices symbols and turns them into
+     30-bit words.
+   - Checks the sync word and decodes SI and SSI.
+   - Reads initial addresses until an APT (raw-word match within 2 bits).
+   - Recomputes J and K as the transmitter did, de-interleaves the message partition, and keeps those words in
+     `message_words`.
+3. **`link_batches`:**
+   - Treats the message partitions of consecutive batches as one stream. Consecutive means each batch starts where
+     the previous one should end, so a gap resets the stream.
+   - Splits it at delimiters, joins a message cut at a batch boundary with the next partition's leading words, and
+     files each message under the batch where it started.
+4. **`parse_message`:** decodes the header. Depending on the external bit and AII it then reads:
+   - the home OPID;
+   - the AIF: link counter, character set, CTAP pointer, remote-programming content;
+   - the text.
+5. **`assemble_long(messages)`:** joins long-message parts by (address, number). It marks the result complete when
+   the link counter of the last part equals the bits it carried.
+
+   **`resolve_group_calls(messages)`:** pairs CTAP pointer messages with the CTA message that follows.
+
+`Message.data_bits` counts message bits without EOM and filler, the same way the link counter does.
+
+---
+
+## 3. The pager programmer: `necpager/`
+
+```
+NEC .ROM file ─► cipher.decode() ─► rommap.parse() ─► RomMap (Fields)
+                                                        │  get()/set() on a 240-byte image
+pager ◄─► link.PagerLink (serial, 1200 7E1 via the Arduino bridge) ◄─► app (backup, diff, checks) ◄─► gui / kobby_prog.py
+```
+
+- **`cipher.py`:** NEC's UCP scrambles its text files byte by byte. Each group of four byte values (c >> 2) is XORed
+  with one key, with a few exceptions. `decode()` and `encode()`.
+- **`rommap.py`:** the decoded ROM map has a `[ROM_MAP]` (which bit of which byte has which name) and definition
+  sections (name, title, kind, values, default).
+  - `parse()` turns them into `Field`s.
+  - Kinds: `nbit` (a number over several bits), `gbit` (a named bit pattern), `1bit`, `1byte`, `address` (22 bits in
+    4 bytes), `nbyte` / `nbyte-null` (text).
+  - Each `Field` can `get`/`set`/`validate` against a 240-byte plain image and knows whether it lies in a writable
+    area.
+  - `checksum()` / `with_checksum()` handle the function-area checksum: bytes 0x00-0x2B sum to 0 mod 256.
+- **`link.py`:** the programming-port protocol (documented in [PROGRAMMING_PORT.md](PROGRAMMING_PORT.md)).
+  - `connect()`: STX/ACK and the entry code.
+  - `read_all()`: `D` + `H` Intel HEX dumps; every data byte is XOR 0xAA.
+  - `write()` / `write_and_verify()`: `E` or `G` with 16-byte records 50 ms apart, then read back.
+  - The Arduino bridge passes 8N1, so this module adds even parity in bit 7 when sending and checks and strips it
+    when receiving.
+- **`app.py`:**
+  - `write_pager()` writes only the areas that differ from what the pager holds now, and recomputes the checksum.
+  - `check_writable()` refuses edits outside 0x00-0x2A and 0x40-0xEF (the over-the-air area, the password and the
+    model code are never written) and values NEC's map doesn't allow.
+  - `backup()` saves every image read.
+- **`gui.py`:**
+  - One tab per group of the ROM map; widgets are generated from the fields; changed values turn orange.
+  - Serial work runs in a thread, and results come back to Tk through a queue. Tk is only touched from the main
+    thread.
+- **`fakepager.py`:** a pseudo-terminal that behaves like the logged pager, including NAK on a bad checksum. Used by
+  the tests and handy for trying the GUI without hardware.
+
+---
+
+## 4. Tests
+
+```sh
+python3 -m unittest discover -s tests                      # about 20 s
+NEC_ROM=/path/to/ERM1BV3.ROM python3 -m unittest discover -s tests   # also checks NEC's real map
+```
+
+| Suite | Covers |
+|---|---|
+| `test_ermes.py` | BCH spec vectors and error correction, character sets, framing (lengths, APT counts, SI, SSI, channel shifts), timing, loopback through the modulator and receiver with noise and frequency offset, 16-channel output, phase continuity |
+| `test_pnc.py` | the controller: equivalence with the stateless builder, continuation across batches and subsequences, shared batches, long messages (alpha, numeric, data, the spec's link-counter example), group calls and their 12 s limit, roaming and ETI, character sets, remote programming, backlog handling |
+| `test_necpager.py` | ROM-map parsing from a sample in NEC's format, field encoding, write-area checks, checksum, the cipher, and the serial protocol against `FakePager` (read, edit, write, verify, wrong model, pager off) |
+
+`tests/fake_hackrf_transfer.py` stands in for `hackrf_transfer` and counts late buffer refills. It was used to find
+and fix sample-rate underruns with 16 channels.
+
+Loopback tests prove that the transmitter and the receiver agree, not that both read the spec correctly. The real
+pager, PDW, or another implementation is the only independent check.
+
+---
+
+## 5. Extending
+
+- **A new call type:** write a builder in `pnc.py` that returns a `Call` of `Part`s, and parse it in
+  `rx.parse_message`. Add a loopback test to `test_pnc.py`.
+- **Another output device:** anything that accepts complex samples. Write a sink with `write(iq)` like `FileSink` or
+  `HackRFSink` in `kobby_tx.py`.
+- **Another NEC pager:** `necpager` is driven by the ROM map, so a different `.ROM` file gives a different editor. The
+  entry code is read from the map's `[MODEL_NAME]`. Check the write areas (`FUNCTION_AREA`, `PREFORM_AREA` in
+  `rommap.py`) against the model's map before writing.
+- **A firmware port (PortaPack):**
+  - `bch.py`, `protocol.py` and `pnc.py` map to plain C++ without much change.
+  - The modulator needs a 4-level FSK baseband processor.
+  - Generate the signal in chunks: a subsequence is 75 000 bits, and the pager needs a continuous signal.

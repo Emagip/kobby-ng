@@ -15,8 +15,7 @@ editions 94.12.01 → 95.06.01.
   cable in, then switch on. **Three short beeps** mean the pager is in programming mode.
 - UCP functions: F1 read, F2 write addresses, F3 write addresses + functions, F4 edit, F8 save/load file,
   F9 NEC defaults.
-- The wire protocol between the box and the pager is not documented yet. The RIH codes SOH/HED/INH/CAN/STX
-  (see below) may be related.
+- The pager side of the link is now documented in [PROGRAMMING_PORT.md](PROGRAMMING_PORT.md).
 
 ## Memory map (0x00-0xEF)
 
@@ -49,7 +48,7 @@ editions 94.12.01 → 95.06.01.
 | 0x26-0x29 | ADDRESS2 |
 | 0x2A | `FSN3..0` frequency subset number (default 8) |
 | 0x2B | `CKS` checksum of the function area 0x00-0x2B |
-| 0x2C-0x36 | REMOTE: user area, presumably parameters set over the air (ERMES remote programming) |
+| 0x2C-0x36 | REMOTE: parameters for over-the-air (ERMES remote) programming. On the unit read here it held a copy of the second address's network fields and the address itself |
 | 0x37 | `RCKS` checksum of the remote area |
 | 0x38 | `RIN2..1` |
 | 0x3A-0x3D | 4-character PASSWORD (0x20-0x7F; "0000" = none), 0x3E `PASWF` flag |
@@ -80,36 +79,20 @@ preformed replies, print-out of messages over the serial port at 1200/9600 bit/s
 | STX | 0x1B |
 
 This looks like an over-the-air kill switch: a special message (SOH, HED, then INH or CAN) that disables or re-enables the pager.
-An operator would use it for unpaid accounts. If Kobby inhibited this pager when the contract ended, it would ignore normal
-pages until it gets the CAN sequence. The exact message format is unknown, so this needs testing or reading the codeplug.
+An operator would use it for unpaid accounts. It is NEC's own feature, not part of the ERMES spec, and the exact message
+format is still unknown. On the unit read here `RCVINH` is off, so it doesn't matter for paging it. An inside sticker
+reading "68" matches the HED/INH codes.
 
 ## The obfuscation
 Each byte is substituted through a fixed table. The table is mostly made of groups of four cipher values (`c >> 2`)
-that share one XOR key; CR and LF are left alone. A few bytes break the pattern, for example `0x7B` = `G`. It was solved
+that share one XOR key; CR and LF are left alone. A few bytes break the pattern: `0x7B` = `G`, `0x5B` = `'`. It was solved
 from known plaintext: hex digits, `bit_rate`, `parity`, `data_bit`, `stop_bit`, `6250bps`, `PA3E6`. A handful of bytes,
-probably Shift-JIS punctuation, are still unknown and print as `?`.
+probably Shift-JIS punctuation, are still unknown and print as `?`. The table lives in `necpager/cipher.py`.
 
-## Reading a pager (confirmed 2026-12-06)
+## Reading and writing a pager
 
-Hardware: `tools/arduino/kobby_bridge` on an Uno. The port is **inverted TTL serial, 1200 bit/s 7E1**. The pager's
-TX idles low and **needs a pull-up**: without one the line sits at 0 V and looks dead. Feed its RX through a divider
-(1 kΩ / 2.2 kΩ from a 5 V board). The presence pin needs 3.3 V to get the three programming-mode beeps. Open the serial
-port *before* switching the pager on: opening it resets the Uno, and the resulting break drops the pager out of
-programming mode.
+Wiring, the serial protocol (handshake, read and write commands, the XOR 0xAA storage) and the tools are in
+[PROGRAMMING_PORT.md](PROGRAMMING_PORT.md). Use `tools/kobby_prog.py` to read, edit and write.
 
-Software: NEC's UCP v6.71 in DOSBox-X (`tools/run_ucp.sh DIR proxy`) through `tools/ucp_proxy.py`, which raises
-CTS/DSR, converts parity and logs the exchange. Handshake, from the disassembly and the log:
-
-| PC | Pager | |
-|---|---|---|
-| `02` STX | `06` ACK | a garbled STX gets `15` NAK |
-| `41` `A` | `70` `p` | entry code; must match the .ROM file's (`'p'` for ERM1BV2/V3) |
-| `70` `p` | `06` | |
-| `44` `D` | `06` + Intel HEX 0x00-0x3F + `:00000001FF` | function area |
-| `48` `H` | `06` + Intel HEX 0x40-0xEF + `:00000001FF` | preformed messages |
-
-The pager stores every byte **XOR 0xAA** (zone 2 reads as `A8`, an empty message byte as `55`). The UCP's saved data
-file (F8) uses the same scrambling as the .ROM files: `tools/necrom.py FILE` decodes it.
-
-**The sticker address is not necessarily the programmed one.** One Kobby unit's labels read `00275D` while its
-ADDRESS1 was a different address set by the operator (with operator code 3). Read the pager before sweeping.
+**The address on the label is not necessarily the programmed one.** On the unit tested here, the label and ADDRESS1
+differed: the operator had reprogrammed it, with operator code 3. Read the pager before trying to page it.
