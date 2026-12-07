@@ -1,0 +1,821 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>kobby-ng console</title>
+<style>
+  :root {
+    --bg: #f4f3ef; --panel: #ffffff; --ink: #1d1f21; --muted: #6b6f73; --line: #dcdad3;
+    --accent: #2457a6; --accent-ink: #ffffff; --warn-bg: #fff4d6; --warn-line: #e3b23c;
+    --air: #c62828; --sim: #5f6b7a; --ok: #2e7d32; --mono: ui-monospace, "DejaVu Sans Mono", Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #17191c; --panel: #212428; --ink: #e6e6e3; --muted: #9aa0a6; --line: #34383d;
+            --accent: #6d9eeb; --accent-ink: #0f1114; --warn-bg: #3a3120; --warn-line: #8a6d23; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--ink); }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 10px 18px;
+           background: var(--panel); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 16px; margin: 0 6px 0 0; }
+  .badge { font-weight: 600; font-size: 12px; padding: 2px 8px; border-radius: 10px; color: #fff; background: var(--sim); }
+  .badge.air { background: var(--air); }
+  .stat { color: var(--muted); font-size: 13px; }
+  .stat b { color: var(--ink); font-weight: 600; font-family: var(--mono); }
+  nav { display: flex; gap: 2px; padding: 0 18px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  nav button { border: 0; background: none; padding: 10px 14px; font: inherit; color: var(--muted); cursor: pointer;
+               border-bottom: 2px solid transparent; }
+  nav button.on { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 40%); gap: 16px; padding: 16px 18px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  section.tab { display: none; } section.tab.on { display: block; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin-bottom: 14px; }
+  .card h2 { font-size: 14px; margin: 0 0 10px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px 14px; }
+  label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
+  label.inline { flex-direction: row; align-items: center; gap: 6px; color: var(--ink); font-size: 13px; }
+  input, select, textarea { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line);
+                            border-radius: 5px; padding: 5px 7px; }
+  input[type=checkbox], input[type=radio] { padding: 0; }
+  textarea { width: 100%; min-height: 80px; font-family: var(--mono); resize: vertical; }
+  .wide { grid-column: 1 / -1; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 10px; }
+  button.go { background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 5px; padding: 7px 16px;
+              font: inherit; font-weight: 600; cursor: pointer; }
+  button.small { font: inherit; font-size: 12px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 4px;
+                 background: var(--bg); color: var(--ink); cursor: pointer; }
+  .reply { font-size: 13px; font-family: var(--mono); }
+  .reply.err { color: var(--air); } .reply.ok { color: var(--ok); }
+  .hint { color: var(--muted); font-size: 12px; margin: 6px 0 0; }
+  .warn { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 6px; padding: 8px 10px;
+          font-size: 13px; margin-bottom: 10px; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; }
+  td.mono, .mono { font-family: var(--mono); }
+  #log { font: 12px/1.4 var(--mono); height: calc(100vh - 260px); min-height: 300px; overflow: auto; white-space: pre;
+         background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
+  .side h2 { display: flex; justify-content: space-between; align-items: center; }
+  .hidden { display: none !important; }
+  .help p, .help li { max-width: 75ch; }
+  .help pre { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; overflow-x: auto; font-size: 12.5px; }
+  .help ol li, .help ul li { margin-bottom: 5px; }
+  .help code { font-size: 12.5px; }
+  #r-newaddr { font-size: 13px; }
+  #tpl-text { min-height: 420px; font-size: 13px; line-height: 1.5; white-space: pre; overflow-wrap: normal; }
+  .targets td input { width: 100%; min-width: 0; }
+  .targets td input[type=checkbox] { width: auto; }
+  .targets td { padding: 4px 4px; }
+  .pct { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .targets .pct { display: block; text-align: center; margin-top: 2px; }
+  .samples li { font-family: var(--mono); font-size: 13px; padding: 2px 0; }
+  .samples .cat { display: inline-block; width: 64px; color: var(--muted); font-family: system-ui, sans-serif; font-size: 12px; }
+  .tpl-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .ssit-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+  .ssit { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font-size: 12px; }
+  .ssit.sent { border-color: var(--accent); }
+  .ssit .top { display: flex; justify-content: space-between; gap: 6px; }
+  .ssit b { font-family: var(--mono); }
+  .ssit .what { color: var(--muted); }
+  .ssit input { width: 100%; margin-top: 4px; font-family: var(--mono); font-size: 12px; padding: 3px 6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>kobby-ng</h1>
+  <span id="mode" class="badge">…</span>
+  <span class="stat">channel <b id="chan">–</b></span>
+  <span class="stat">cycle <b id="cycle">–</b> ssn <b id="ssn">–</b></span>
+  <span class="stat">pagers' clock <b id="ptime">–</b></span>
+  <span class="stat">network <b id="netsum">–</b></span>
+  <span class="stat">background <b id="bgcount">–</b></span>
+  <span class="stat">random pages <b id="randsum">–</b></span>
+</header>
+<nav>
+  <button data-tab="messages" class="on">Messages</button>
+  <button data-tab="remote">Over-the-air programming</button>
+  <button data-tab="network">Network &amp; SSI</button>
+  <button data-tab="traffic">Traffic</button>
+  <button data-tab="templates">Message templates</button>
+  <button data-tab="help">Help</button>
+</nav>
+<main>
+<div>
+  <!-- ======================= Messages ======================= -->
+  <section class="tab on" id="tab-messages">
+    <div class="card">
+      <h2>Send a page</h2>
+      <div class="grid">
+        <label>Address <input id="m-address" list="mine" placeholder="0x123456" autocomplete="off"></label>
+        <label>Category
+          <select id="m-category">
+            <option value="alpha">alphanumeric</option><option value="numeric">numeric</option>
+            <option value="tone">tone only</option><option value="data">transparent data (0/1)</option>
+          </select></label>
+        <label>Procedure
+          <select id="m-proc">
+            <option value="normal">one message</option><option value="long">long-message procedure</option>
+            <option value="group">group call</option>
+          </select></label>
+        <label>Repeats <input id="m-repeats" type="number" min="1" max="50"></label>
+        <label class="wide">Text <textarea id="m-text" placeholder="Bonjour"></textarea></label>
+        <label class="hidden" id="m-group-l">Other addresses (comma separated) <input id="m-group" placeholder="0x0ABCD6, 0x2468AC"></label>
+        <label class="hidden" id="m-part-l">Characters per part <input id="m-part" type="number" value="300" min="20"></label>
+        <label>Alert type <select id="m-alert"></select></label>
+        <label>Number <input id="m-number" placeholder="auto"></label>
+        <label>Roaming: home Z,CC,OP <input id="m-home" placeholder="none"></label>
+        <label>Character set <input id="m-charset" placeholder="none"></label>
+      </div>
+      <div class="row">
+        <label class="inline"><input type="checkbox" id="m-urgent"> urgent</label>
+        <label class="inline"><input type="checkbox" id="m-nonumber"> number 0 (numbering off)</label>
+        <span class="stat" id="m-count"></span>
+      </div>
+      <div class="row">
+        <span class="stat">Preformed (NEC):</span>
+        <span id="preformed"></span>
+      </div>
+      <div class="row">
+        <button class="go" id="m-send">Send</button>
+        <span class="reply" id="m-reply"></span>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Repeats</h2>
+      <p class="hint">Each page is sent in this many subsequences in a row (12 s apart) with the same message number,
+        so the pager shows it once and ignores the copies. 1 is enough when the pager is close and receives well;
+        2 or 3 help when a copy can be lost (further away, indoors, low power). This is the default for pages and
+        programming sent from here or the API, and for the random pages to your receivers. Background pages are
+        always sent once.</p>
+      <div class="row">
+        <label class="inline">Send each page <input id="rp-repeats" type="number" min="1" max="50" style="width:70px"> time(s)</label>
+        <button class="go" id="rp-apply">Apply</button><span class="reply" id="rp-reply"></span>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Sent from here</h2>
+      <table><thead><tr><th>Time</th><th>Kind</th><th>Call</th><th>Text</th><th>Status</th></tr></thead>
+        <tbody id="history"></tbody></table>
+    </div>
+  </section>
+
+  <!-- ======================= Remote programming ======================= -->
+  <section class="tab" id="tab-remote">
+    <div class="card">
+      <h2>Over-the-air programming (ETS 300 133-4 §10.7) <a href="#help" class="help-link" data-anchor="help-ota" style="font-weight:400;font-size:13px">how does it work?</a></h2>
+      <div class="warn">This changes what the receiver stores. Only some pagers support it, and on an NEC PA3E6-1B it
+        writes the remote area, which the programmer can't restore. Untested on hardware.</div>
+      <div class="grid">
+        <label>Pager's own address <input id="r-address" list="mine" placeholder="0x123456" autocomplete="off"></label>
+        <label>Item <select id="r-what">
+          <option value="address">extra initial address</option><option value="paging_area">paging area</option>
+          <option value="operator">associated operator</option><option value="home_ss">home: subsequences + HNL</option>
+          <option value="away_ss">away: subsequences + ENL</option></select></label>
+        <label>Function <select id="r-function">
+          <option value="add">add / replace</option><option value="remove">remove</option>
+          <option value="default">back to default</option></select></label>
+        <label>Number <input id="r-number" placeholder="auto"></label>
+        <label data-for="address">Extra initial address (18 bits) <input id="r-ia" placeholder="0x2AAAA"></label>
+        <label data-for="paging_area">Paging area 0-63 <input id="r-pa" type="number" min="0" max="63" value="0"></label>
+        <label data-for="address paging_area operator">Operator 0-7 <input id="r-op" type="number" min="0" max="7" value="3"></label>
+        <label data-for="address paging_area operator">Zone <input id="r-zone" type="number" min="0" max="7"></label>
+        <label data-for="address paging_area operator">Country <input id="r-country" type="number" min="0" max="127"></label>
+        <label data-for="home_ss away_ss">HNL / ENL 0-5 <input id="r-nl" type="number" min="0" max="5" value="0"></label>
+        <div data-for="home_ss away_ss" class="wide"><span class="stat">Subsequences watched:</span>
+          <span id="r-sm"></span></div>
+        <label>Roaming: home Z,CC,OP <input id="r-home" placeholder="none"></label>
+        <label>Repeats <input id="r-repeats" type="number" min="1" max="50"></label>
+      </div>
+      <div class="row" data-for="address" id="r-newaddr-row">
+        <span id="r-newaddr" class="stat"></span>
+        <button class="small" id="r-pagenew">Page the new address</button>
+      </div>
+      <div class="warn hidden" id="r-notmine"></div>
+      <div class="row">
+        <label class="inline"><input type="checkbox" id="r-confirm"> I understand this changes the pager's memory</label>
+      </div>
+      <div class="row"><button class="go" id="r-send">Send programming message</button><span class="reply" id="r-reply"></span></div>
+    </div>
+    <div class="card">
+      <h2>Latest message number (§10.6)</h2>
+      <p class="hint">Tells the pager the last number sent to it, so it can show that it missed a call.</p>
+      <div class="grid">
+        <label>Address <input id="l-address" list="mine" placeholder="0x123456" autocomplete="off"></label>
+        <label>Number <input id="l-number" placeholder="last sent"></label>
+      </div>
+      <div class="row"><button class="go" id="l-send">Send</button><span class="reply" id="l-reply"></span></div>
+    </div>
+  </section>
+
+  <!-- ======================= Network & SSI ======================= -->
+  <section class="tab" id="tab-network">
+    <div class="card">
+      <h2>System information (every batch)</h2>
+      <div class="grid">
+        <label>Zone (sent in SSIT 0) <input id="n-zone" type="number" min="0" max="7"></label>
+        <label>Country <input id="n-country" type="number" min="0" max="127"></label>
+        <label>Operator <input id="n-operator" type="number" min="0" max="7"></label>
+        <label>Paging area <input id="n-pa" type="number" min="0" max="63"></label>
+        <label>FSI <input id="n-fsi" type="number" min="0" max="31"></label>
+      </div>
+      <div class="row">
+        <label class="inline"><input type="checkbox" id="n-eti"> ETI (external traffic)</label>
+        <label class="inline"><input type="checkbox" id="n-bai"> BAI (border area)</label>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Supplementary information (SSI)</h2>
+      <div class="grid">
+        <label>Types sent
+          <select id="n-ssimode">
+            <option value="spec">spec: all 13, one per batch</option>
+            <option value="time">time: 0 and 1, alternating per subsequence</option>
+            <option value="custom">custom rotation</option>
+          </select></label>
+        <label id="n-types-l" class="hidden">Rotation (SSIT list) <input id="n-types" placeholder="0,1,2"></label>
+        <label>I1 version (main.sub) <input id="n-ivr1" placeholder="2.1"></label>
+      </div>
+      <h2 style="margin-top:14px">Fixed fields</h2>
+      <p class="hint">A 14-bit value replaces what that SSIT would normally carry; SSIT 3-15 are reserved and send
+        zero unless set here. Outlined: the types sent now, with the field each carries.</p>
+      <div class="ssit-grid" id="n-fields"></div>
+    </div>
+    <div class="card">
+      <h2>Date and hour given to pagers</h2>
+      <p class="hint">The SSI carries the hour, the day, the month and the year; minutes come from the cycle number, so
+        only whole hours can be moved.</p>
+      <div class="grid">
+        <label>Set to <input id="n-clockset" type="datetime-local"></label>
+        <label>or offset (hours) <input id="n-clockhours" type="number"></label>
+      </div>
+      <div class="row"><button class="small" id="n-clockreset">Computer's clock</button>
+        <button class="small" id="n-2005">30 June 2005, 23:00 (Kobby's last night)</button></div>
+    </div>
+    <div class="row"><button class="go" id="n-apply">Apply from the next subsequence</button><span class="reply" id="n-reply"></span></div>
+  </section>
+
+  <!-- ======================= Traffic ======================= -->
+  <section class="tab" id="tab-traffic">
+    <div class="card">
+      <h2>Background traffic</h2>
+      <p class="hint">Random pages to made-up receivers, as on a busy network. Your receivers (below) are never
+        woken: no background page uses one of their initial addresses.</p>
+      <div class="grid">
+        <label class="wide">Pages per minute: <b id="t-rate-v"></b>
+          <input id="t-rate" type="range" min="0" max="120" step="1"></label>
+        <label>Tone-only weight <input id="t-tone" type="number" min="0" step="1"><span class="pct" id="t-tone-p"></span></label>
+        <label>Numeric weight <input id="t-numeric" type="number" min="0" step="1"><span class="pct" id="t-numeric-p"></span></label>
+        <label>Alphanumeric weight <input id="t-alpha" type="number" min="0" step="1"><span class="pct" id="t-alpha-p"></span></label>
+        <label>Urgent share (0-1) <input id="t-urgent" type="number" min="0" max="1" step="0.01"></label>
+        <label class="wide">Receivers to leave alone (comma separated) <input id="t-exclude"></label>
+      </div>
+      <div class="row"><button class="go" id="t-apply">Apply</button><span class="reply" id="t-reply"></span></div>
+    </div>
+    <div class="card">
+      <h2>Random pages to your receivers</h2>
+      <p class="hint">Pages to a chosen address at random times, as if people were paging it. They are numbered
+        like your own pages, so the pager files each one as a new message. What they say comes from the
+        <a href="#templates" id="to-templates">message templates</a>.</p>
+      <table class="targets">
+        <thead><tr><th>On</th><th>Address</th><th>Per hour</th><th>Tone</th><th>Numeric</th><th>Alpha</th>
+          <th>Urgent share</th><th>About</th><th></th></tr></thead>
+        <tbody id="targets"></tbody>
+      </table>
+      <div class="row">
+        <button class="small" id="tg-add">Add a receiver</button>
+        <button class="go" id="tg-apply">Apply</button><span class="reply" id="tg-reply"></span>
+      </div>
+      <p class="hint">Tone, Numeric and Alpha are weights: each page is of one kind, chosen in proportion to them
+        (0, 1, 3 gives 25% numeric and 75% alphanumeric). The share under each is what you get. Each page is sent
+        <b id="tg-repeats"></b> time(s): see Repeats on the Messages tab. A pager keeps a limited number of messages:
+        a few per hour is plenty.</p>
+    </div>
+    <div class="card">
+      <h2>Message numbers</h2>
+      <p class="hint">The last number sent to each of your receivers (1-31, then round again).</p>
+      <table><tbody id="numbers"></tbody></table>
+    </div>
+  </section>
+
+  <!-- ======================= Templates ======================= -->
+  <section class="tab" id="tab-templates">
+    <div class="card">
+      <h2>Message templates</h2>
+      <p class="hint">What random pages say, both background traffic and random pages to your receivers. One
+        template per line under <code>[alpha]</code> or <code>[numeric]</code>; lines starting with
+        <code>#</code> are comments. Each page picks a line of its kind at random and fills in the placeholders.</p>
+      <textarea id="tpl-text" spellcheck="false"></textarea>
+      <div class="row">
+        <button class="small" id="tpl-preview">Check and preview</button>
+        <button class="go" id="tpl-apply">Use now</button>
+        <button class="go" id="tpl-save">Use and save</button>
+        <button class="small" id="tpl-defaults">Load the defaults</button>
+        <button class="small" id="tpl-revert">Revert to what's in use</button>
+      </div>
+      <div class="row"><span class="reply" id="tpl-reply"></span></div>
+      <p class="hint" id="tpl-path"></p>
+    </div>
+    <div class="card">
+      <h2>Preview</h2>
+      <ul class="samples" id="tpl-samples"><li class="hint">Press "Check and preview".</li></ul>
+    </div>
+    <div class="card">
+      <h2>Placeholders</h2>
+      <table><tbody id="tpl-help"></tbody></table>
+      <p class="hint">Numeric pages may only contain 0-9, space, /, U, -, . and %: use <code>{time:.}</code> there.
+        <code>{{</code> and <code>}}</code> give literal braces.</p>
+    </div>
+  </section>
+
+  <!-- ======================= Help ======================= -->
+  <section class="tab help" id="tab-help">
+    <div class="card">
+      <h2>The console</h2>
+      <p>The console keeps an ERMES network on air, the way a real one ran: every batch of every subsequence, with
+        background pages to made-up receivers. Whatever you change applies from the next 12-second subsequence prepared,
+        so 8-20 seconds later on air. Without <code>--hackrf</code> it is a simulation: nothing is transmitted.</p>
+      <ul>
+        <li><b>Messages:</b> send a page, group call or long message. Every address you page joins "your receivers",
+          which background traffic never wakes. <b>Repeats</b> sets how many subsequences each page is sent in: the
+          pager shows it once; more copies only help when one can be lost.</li>
+        <li><b>Over-the-air programming:</b> change settings stored in a pager, by radio (below).</li>
+        <li><b>Network &amp; SSI:</b> what every batch says about the network: operator, paging area, the SSI types and
+          fields, and the date and hour pagers set their clocks to.</li>
+        <li><b>Traffic:</b> background pages, and random pages to your own receivers at a rate you choose.</li>
+        <li><b>Message templates:</b> what random pages say.</li>
+      </ul>
+    </div>
+
+    <div class="card" id="help-ota">
+      <h2>Over-the-air programming: what it does</h2>
+      <p>ERMES lets a network change some of the settings stored in a pager, by radio (ETS 300 133-4 §10.7). Pagers
+        don't have to support it. One that doesn't simply ignores the message, so nothing happens and nothing breaks.</p>
+      <div class="warn"><b>Send it to the pager's own address,</b> the one it already answers to (<code>ADDRESS1</code>
+        on an NEC pager). The values to store travel inside the message. Putting the new initial address, or the
+        address you want the pager to get, in the address field sends the message to nobody.</div>
+      <table>
+        <thead><tr><th>Item</th><th>Add</th><th>Remove</th><th>Back to default</th></tr></thead>
+        <tbody>
+          <tr><td><b>Extra initial address</b></td><td>the pager also answers to a new address</td><td>forgets that one</td><td>forgets every extra address</td></tr>
+          <tr><td><b>Paging area</b></td><td>accept pages in that paging area</td><td>stop accepting it</td><td>accept all 64</td></tr>
+          <tr><td><b>Associated operator</b></td><td>treat that network as home</td><td>stop</td><td>only its own network</td></tr>
+          <tr><td><b>Home: subsequences + HNL</b></td><td><i>replaces</i> which subsequences and minutes it wakes in</td><td>(ignored)</td><td>SM 11111, HNL 0</td></tr>
+          <tr><td><b>Away: subsequences + ENL</b></td><td><i>replaces</i> the same, outside its network</td><td>(ignored)</td><td>SM 11111, ENL 2</td></tr>
+        </tbody>
+      </table>
+      <p class="hint">The pager's basic address can never be erased by radio.</p>
+
+      <h2 style="margin-top:16px">The extra initial address</h2>
+      <p>A local address is 22 bits: an 18-bit <b>initial address</b> and a 4-bit <b>batch</b>, the batch the pager
+        wakes up in (A-P). The message carries only the 18-bit initial address. The pager keeps its own batch, because
+        every address of a pager is in the same batch. So:</p>
+      <pre class="mono">new address = (extra initial address &lt;&lt; 4) | the pager's batch
+
+pager 0x123456  =  initial address 0x12345, batch 6 (G)
+add initial address 0x2AAAA  -&gt;  the pager also answers to 0x2AAAA6</pre>
+      <p>The programming tab works this out as you type. Operators used this to give several pagers a common address,
+        so one page reaches them all: an information service, a team.</p>
+
+      <h2 style="margin-top:16px">How the message is built</h2>
+      <pre class="mono">header : address (22) | number (5) | EB | AII=1 | AIT=010 | AIN (4 bits: which item)
+data   : F (2 bits: 00 add, 01 remove, 10 default) | the values for that item</pre>
+      <p>It goes out like any page: the pager's initial address in its batch, then the message.
+        <code>tools/ermes_rx.py</code> decodes it from a capture and shows the item and values.</p>
+    </div>
+
+    <div class="card" id="help-ota-test">
+      <h2>How to test it on a real pager</h2>
+      <p>The extra initial address is the easiest test. The result is visible (a page arrives or not), and it can be
+        undone.</p>
+      <ol>
+        <li><b>Back up the pager:</b> <code>tools/kobby_prog.py read -o before.bin</code></li>
+        <li><b>Choose an extra initial address</b> (18 bits, e.g. <code>0x2AAAA</code>) and note the new address the
+          programming tab shows, e.g. <code>0x2AAAA6</code>.</li>
+        <li><b>Check the new address doesn't arrive yet:</b> page it from the Messages tab. Nothing should show.</li>
+        <li><b>Program:</b> Over-the-air programming tab, the pager's <i>own</i> address, item "extra initial
+          address", function "add", the initial address, tick the confirmation, send. The pager may beep, show
+          something, or nothing.</li>
+        <li><b>Page the new address again</b> (the "Page the new address" button). If it arrives, the pager supports
+          remote programming.</li>
+        <li><b>Read the pager again</b> to see where it stored it: <code>tools/kobby_prog.py read -o after.bin</code>,
+          then <code>cmp -l before.bin after.bin</code>.</li>
+        <li><b>Undo</b> with the same message and function "remove", then check that the new address no longer
+          arrives.</li>
+      </ol>
+      <div class="warn"><b>On an NEC PA3E6-1B (Kobby):</b>
+        <ul>
+          <li><b>What we know:</b> its "REMOTE" memory area held a second address block, identical to the INF address.
+            So the operator may have added that address by radio.</li>
+          <li><b>The risk:</b> the programmer can't write that area back.</li>
+          <li><b>So:</b> use a new initial address, not the INF one. Undo with "remove", not "back to default", which
+            removes every extra address. Read the pager before and after.</li>
+          <li><b>Battery saving:</b> the spec defaults are what Kobby programmed, so "back to default" on those items
+            changes nothing.</li>
+        </ul>
+      </div>
+      <p class="hint">The full guide is in docs/REMOTE_PROGRAMMING.md.</p>
+    </div>
+
+    <div class="card">
+      <h2>Words</h2>
+      <table><tbody>
+        <tr><td><b>Local address</b></td><td>a pager's 22-bit address: initial address (18 bits) + batch (4 bits)</td></tr>
+        <tr><td><b>Batch</b></td><td>one of 16 slots (A-P) in each 12-second subsequence; a pager only wakes in its own</td></tr>
+        <tr><td><b>Subsequence, cycle</b></td><td>12 seconds; one minute (5 subsequences, numbered 0-4)</td></tr>
+        <tr><td><b>SM, HNL, ENL</b></td><td>battery saving: which subsequences of a minute, and which minutes, a pager wakes in</td></tr>
+        <tr><td><b>Message number</b></td><td>1-31 per address; a pager shows a repeated number only once</td></tr>
+        <tr><td><b>SI, SSI</b></td><td>what every batch says: network identity and time (SI), and date, hour, zone (SSI)</td></tr>
+      </tbody></table>
+    </div>
+  </section>
+</div>
+
+<div class="side">
+  <div class="card">
+    <h2>Transmitter log <label class="inline"><input type="checkbox" id="follow" checked> follow</label></h2>
+    <div id="log"></div>
+  </div>
+</div>
+</main>
+<datalist id="mine"></datalist>
+
+<script>
+"use strict";
+const token = new URLSearchParams(location.search).get("token") || "";
+const $ = (id) => document.getElementById(id);
+let status = null, logSince = 0, networkLoaded = false, trafficLoaded = false, repeatsLoaded = false;
+
+async function api(path, body) {
+  const opts = { headers: { "X-Kobby-Token": token } };
+  if (body !== undefined) {
+    opts.method = "POST";
+    opts.headers["Content-Type"] = "application/json";
+    opts.body = JSON.stringify(body);
+  }
+  const res = await fetch(path, opts);
+  const data = await res.json().catch(() => ({ error: res.statusText }));
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+function reply(el, text, ok) { el.textContent = text; el.className = "reply " + (ok ? "ok" : "err"); }
+function val(id) { return $(id).value.trim(); }
+function list(text) { return text.split(/[,\s]+/).filter(Boolean); }
+
+// ---- tabs (the URL hash keeps the open tab: #messages, #remote, #network, #traffic)
+function showTab(name) {
+  if (!$("tab-" + name)) name = "messages";
+  document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("on", x.dataset.tab === name));
+  document.querySelectorAll("section.tab").forEach((s) => s.classList.toggle("on", s.id === "tab-" + name));
+}
+document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => {
+  history.replaceState(null, "", location.search + "#" + b.dataset.tab);
+  showTab(b.dataset.tab);
+}));
+showTab(location.hash.slice(1));
+
+// ---- messages
+for (let i = 0; i < 8; i++) $("m-alert").add(new Option(String(i), String(i)));
+for (let i = 1; i <= 10; i++) {
+  const b = document.createElement("button");
+  b.className = "small"; b.textContent = "--" + String(i).padStart(2, "0");
+  b.title = "fill the text with the code that calls up preformed message " + i;
+  b.addEventListener("click", () => { $("m-text").value = b.textContent; $("m-category").value = "alpha"; count(); });
+  $("preformed").append(b, " ");
+}
+function procChanged() {
+  $("m-group-l").classList.toggle("hidden", $("m-proc").value !== "group");
+  $("m-part-l").classList.toggle("hidden", $("m-proc").value !== "long");
+}
+$("m-proc").addEventListener("change", procChanged);
+function count() {
+  const n = $("m-text").value.length, cat = $("m-category").value;
+  $("m-count").textContent = cat === "tone" ? "" : `${n} characters` + (cat === "alpha" && n > 359 ? " (more than one batch: sent once)" : "");
+}
+$("m-text").addEventListener("input", count); $("m-category").addEventListener("change", count);
+
+$("m-send").addEventListener("click", async () => {
+  const body = {
+    address: val("m-address"), text: $("m-text").value, category: $("m-category").value,
+    urgent: $("m-urgent").checked, alert: Number($("m-alert").value), no_number: $("m-nonumber").checked,
+    repeats: val("m-repeats") || undefined, home: val("m-home") || undefined, charset: val("m-charset") || undefined,
+    number: val("m-number") || undefined,
+  };
+  if ($("m-proc").value === "group") body.group = list(val("m-group"));
+  if ($("m-proc").value === "long") { body.long = true; body.part_chars = Number(val("m-part") || 300); }
+  try { const r = await api("/api/page", body); reply($("m-reply"), `queued ${r.queued} ×${r.repeats}`, true); loadHistory(); }
+  catch (e) { reply($("m-reply"), e.message, false); }
+});
+
+async function loadHistory() {
+  const { history } = await api("/api/history");
+  $("history").replaceChildren(...history.map((h) => {
+    const tr = document.createElement("tr");
+    const cells = [new Date(h.time * 1000).toLocaleTimeString(), h.kind, h.key, h.text || h.detail, h.status];
+    cells.forEach((c, i) => { const td = document.createElement("td"); td.textContent = c;
+      if (i === 2 || i === 3) td.className = "mono"; tr.append(td); });
+    return tr;
+  }));
+}
+
+// ---- remote
+for (let s = 0; s < 5; s++) {
+  const l = document.createElement("label"); l.className = "inline";
+  l.innerHTML = `<input type="checkbox" checked data-ss="${s}"> ${s}`;
+  $("r-sm").append(l, " ");
+}
+function whatChanged() {
+  const what = $("r-what").value;
+  document.querySelectorAll("#tab-remote [data-for]").forEach((el) =>
+    el.classList.toggle("hidden", !el.dataset.for.split(" ").includes(what)));
+}
+$("r-what").addEventListener("change", whatChanged); whatChanged();
+
+// the address the pager will also answer to, and a warning when the address isn't one of yours
+const BATCHES = "ABCDEFGHIJKLMNOP";
+function parseAddr(text) { const v = Number(text.trim()); return text.trim() && Number.isInteger(v) ? v : null; }
+function remoteHints() {
+  const addr = parseAddr($("r-address").value), ia = parseAddr($("r-ia").value);
+  const what = $("r-what").value;
+  let text = "";
+  $("r-pagenew").classList.add("hidden");
+  if (what === "address") {
+    if (addr === null || addr < 0 || addr > 0x3FFFFF) text = "Enter the pager's own address to see the new one.";
+    else if (ia === null || ia < 0 || ia > 0x3FFFF) text = "Extra initial address: 18 bits, 0x0 to 0x3FFFF.";
+    else {
+      const batch = addr & 0xF, fresh = (ia << 4) | batch;
+      const hex = "0x" + fresh.toString(16).toUpperCase().padStart(6, "0");
+      text = `With "add", the pager will also answer to ${hex} (initial address 0x${ia.toString(16).toUpperCase()} + its batch ${BATCHES[batch]}).`;
+      $("r-pagenew").dataset.addr = hex;
+      $("r-pagenew").classList.remove("hidden");
+    }
+  }
+  $("r-newaddr").textContent = text;
+  const mine = status ? status.mine.map((a) => parseInt(a, 16)) : [];
+  const warn = $("r-notmine");
+  if (addr !== null && status && !mine.includes(addr)) {
+    warn.textContent = `0x${addr.toString(16).toUpperCase().padStart(6, "0")} is not one of your receivers. ` +
+      "The message goes to the pager at this address: put your pager's own address here, not the new one.";
+    warn.classList.remove("hidden");
+  } else warn.classList.add("hidden");
+}
+["r-address", "r-ia"].forEach((id) => $(id).addEventListener("input", remoteHints));
+$("r-what").addEventListener("change", remoteHints);
+$("r-pagenew").addEventListener("click", () => {
+  $("m-address").value = $("r-pagenew").dataset.addr;
+  if (!$("m-text").value) $("m-text").value = "Nouvelle adresse OK";
+  history.replaceState(null, "", location.search + "#messages"); showTab("messages");
+});
+document.querySelectorAll(".help-link").forEach((a) => a.addEventListener("click", (e) => {
+  e.preventDefault();
+  history.replaceState(null, "", location.search + "#help"); showTab("help");
+  if (a.dataset.anchor) $(a.dataset.anchor).scrollIntoView({ behavior: "smooth" });
+}));
+
+$("r-send").addEventListener("click", async () => {
+  let sm = 0;
+  // ETS 300 133-4 11.3: the LSB of SM is subsequence 0, the MSB subsequence 4
+  document.querySelectorAll("#r-sm input").forEach((c) => { if (c.checked) sm |= 1 << Number(c.dataset.ss); });
+  const body = {
+    confirm: $("r-confirm").checked, address: val("r-address"), what: $("r-what").value, function: $("r-function").value,
+    number: val("r-number") || undefined, ia: val("r-ia") || undefined, set_pa: val("r-pa"), set_operator: val("r-op"),
+    zone: val("r-zone") || undefined, country: val("r-country") || undefined, sm, nl: val("r-nl"),
+    home: val("r-home") || undefined, repeats: val("r-repeats") || undefined,
+  };
+  try { const r = await api("/api/remote", body); reply($("r-reply"), `queued ${r.queued}`, true); $("r-confirm").checked = false; loadHistory(); }
+  catch (e) { reply($("r-reply"), e.message, false); }
+});
+$("l-send").addEventListener("click", async () => {
+  try { const r = await api("/api/latest", { address: val("l-address"), number: val("l-number") || undefined });
+        reply($("l-reply"), `queued ${r.queued}`, true); loadHistory(); }
+  catch (e) { reply($("l-reply"), e.message, false); }
+});
+
+// ---- network
+const SSIT_NORMAL = ["zone / hour / day", "weekday / month / year", "I1 version"];
+for (let t = 0; t < 16; t++) {
+  const box = document.createElement("div");
+  box.className = "ssit"; box.id = "n-box-" + t;
+  box.innerHTML = `<div class="top"><span><b>SSIT ${t}</b> <span class="what">${SSIT_NORMAL[t] || "reserved"}</span></span>
+    <b id="n-now-${t}" title="field sent now">–</b></div>
+    <input id="n-field-${t}" placeholder="fixed (hex)">`;
+  $("n-fields").append(box);
+}
+$("n-ssimode").addEventListener("change", () => $("n-types-l").classList.toggle("hidden", $("n-ssimode").value !== "custom"));
+
+function fillNetwork(n) {
+  for (const k of ["zone", "country", "operator", "pa", "fsi"]) $("n-" + k).value = n[k];
+  $("n-eti").checked = !!n.eti; $("n-bai").checked = !!n.bai;
+  $("n-ssimode").value = n.ssi_mode; $("n-types").value = n.ssi_types.join(",");
+  $("n-types-l").classList.toggle("hidden", n.ssi_mode !== "custom");
+  $("n-ivr1").value = n.ivr1.join(".");
+  for (let t = 0; t < 16; t++) $("n-field-" + t).value = n.ssi_fields[t] || "";
+  $("n-clockhours").value = n.clock_hours; $("n-clockset").value = "";
+}
+async function applyNetwork(extra) {
+  const fields = {};
+  for (let t = 0; t < 16; t++) { const v = val("n-field-" + t); if (v) fields[t] = v.startsWith("0x") ? v : "0x" + v; }
+  const body = {
+    zone: val("n-zone"), country: val("n-country"), operator: val("n-operator"), pa: val("n-pa"), fsi: val("n-fsi"),
+    eti: $("n-eti").checked, bai: $("n-bai").checked, ssi_mode: $("n-ssimode").value, ssi_types: val("n-types"),
+    ivr1: val("n-ivr1"), ssi_fields: fields, ...extra,
+  };
+  if (!extra) {
+    if (val("n-clockset")) body.clock_set = val("n-clockset");
+    else if (val("n-clockhours") !== "") body.clock_hours = val("n-clockhours");
+  }
+  try { const n = await api("/api/network", body); fillNetwork(n); reply($("n-reply"), "applied: " + n.summary, true); }
+  catch (e) { reply($("n-reply"), e.message, false); }
+}
+$("n-apply").addEventListener("click", () => applyNetwork());
+$("n-clockreset").addEventListener("click", () => applyNetwork({ clock_reset: true }));
+$("n-2005").addEventListener("click", () => applyNetwork({ clock_set: "2005-06-30T23:00" }));
+
+// ---- traffic
+// The mix is three weights; show each kind's share of the pages. A kind with no templates is never chosen.
+const KINDS = ["tone", "numeric", "alpha"];
+function shares(weights) {
+  const counts = (status && status.templates && status.templates.counts) || {};
+  const usable = Object.fromEntries(KINDS.map((k) => [k,
+    (k === "tone" || counts[k] === undefined || counts[k] > 0) ? Math.max(0, Number(weights[k]) || 0) : 0]));
+  const total = KINDS.reduce((sum, k) => sum + usable[k], 0);
+  return Object.fromEntries(KINDS.map((k) => [k,
+    k !== "tone" && counts[k] === 0 && Number(weights[k]) > 0 ? "no templates"
+      : total > 0 ? `${Math.round(1000 * usable[k] / total) / 10}%` : "–"]));
+}
+function showShares(get, out) {
+  const s = shares(Object.fromEntries(KINDS.map((k) => [k, get(k)])));
+  for (const k of KINDS) out(k).textContent = s[k];
+}
+const trafficShares = () => showShares((k) => $("t-" + k).value, (k) => $(`t-${k}-p`));
+for (const k of KINDS) $("t-" + k).addEventListener("input", trafficShares);
+function fillTraffic(t) {
+  $("t-rate").value = t.rate; $("t-rate-v").textContent = t.rate;
+  $("t-tone").value = t.mix.tone ?? 0; $("t-numeric").value = t.mix.numeric ?? 0; $("t-alpha").value = t.mix.alpha ?? 0;
+  $("t-urgent").value = t.urgent_share; $("t-exclude").value = t.exclude.map((a) => "0x" + a).join(", ");
+  trafficShares();
+}
+$("t-rate").addEventListener("input", () => $("t-rate-v").textContent = $("t-rate").value);
+$("t-apply").addEventListener("click", async () => {
+  const body = { rate: Number($("t-rate").value), urgent_share: Number(val("t-urgent")),
+    mix: { tone: Number(val("t-tone")), numeric: Number(val("t-numeric")), alpha: Number(val("t-alpha")) },
+    exclude: list(val("t-exclude")) };
+  try { const t = await api("/api/traffic", body); fillTraffic(t); reply($("t-reply"), `${t.rate} pages per minute`, true); }
+  catch (e) { reply($("t-reply"), e.message, false); }
+});
+
+// ---- random pages to your receivers
+function targetRow(t) {
+  const tr = document.createElement("tr");
+  const mix = t.mix || {};
+  tr.innerHTML = `<td><input type="checkbox" data-k="enabled" ${t.enabled !== false ? "checked" : ""}></td>
+    <td><input data-k="address" list="mine" class="mono" placeholder="0x123456" value="${t.address ? "0x" + t.address : ""}"></td>
+    <td><input data-k="rate" type="number" min="0" max="600" step="0.5" value="${t.rate ?? 6}"></td>
+    <td><input data-k="tone" type="number" min="0" step="1" value="${mix.tone ?? 0}"><span class="pct" data-p="tone"></span></td>
+    <td><input data-k="numeric" type="number" min="0" step="1" value="${mix.numeric ?? 1}"><span class="pct" data-p="numeric"></span></td>
+    <td><input data-k="alpha" type="number" min="0" step="1" value="${mix.alpha ?? 3}"><span class="pct" data-p="alpha"></span></td>
+    <td><input data-k="urgent_share" type="number" min="0" max="1" step="0.05" value="${t.urgent_share ?? 0}"></td>
+    <td class="stat" data-k="about"></td>
+    <td><button class="small" title="remove">✕</button></td>`;
+  const about = () => {
+    const r = Number(tr.querySelector('[data-k="rate"]').value);
+    tr.querySelector('[data-k="about"]').textContent = r > 0 ? `1 every ${(60 / r).toFixed(r >= 60 ? 1 : 0)} min` : "off";
+  };
+  tr.querySelector('[data-k="rate"]').addEventListener("input", about); about();
+  const pct = () => showShares((k) => tr.querySelector(`[data-k="${k}"]`).value, (k) => tr.querySelector(`[data-p="${k}"]`));
+  for (const k of KINDS) tr.querySelector(`[data-k="${k}"]`).addEventListener("input", pct);
+  pct(); tr.pct = pct;
+  tr.querySelector("button").addEventListener("click", () => tr.remove());
+  return tr;
+}
+function fillTargets(targets) { $("targets").replaceChildren(...targets.map(targetRow)); }
+$("tg-add").addEventListener("click", () => $("targets").append(targetRow({ address: status && status.mine[0] })));
+$("tg-apply").addEventListener("click", async () => {
+  const get = (tr, k) => tr.querySelector(`[data-k="${k}"]`);
+  const targets = [...$("targets").children].map((tr) => ({
+    enabled: get(tr, "enabled").checked, address: get(tr, "address").value.trim(), rate: Number(get(tr, "rate").value),
+    urgent_share: Number(get(tr, "urgent_share").value),
+    mix: { tone: Number(get(tr, "tone").value), numeric: Number(get(tr, "numeric").value), alpha: Number(get(tr, "alpha").value) },
+  }));
+  try {
+    const r = await api("/api/random", { targets });
+    fillTargets(r.targets);
+    const on = r.targets.filter((t) => t.enabled && t.rate > 0);
+    reply($("tg-reply"), on.length ? on.map((t) => `0x${t.address}: ${t.rate}/h`).join(", ") : "off", true);
+  } catch (e) { reply($("tg-reply"), e.message, false); }
+});
+// ---- repeats
+function fillRepeats(n, old) {
+  $("rp-repeats").value = n; $("tg-repeats").textContent = n;
+  for (const id of ["m-repeats", "r-repeats"]) if (!$(id).value || Number($(id).value) === old) $(id).value = n;
+}
+$("rp-apply").addEventListener("click", async () => {
+  try {
+    const old = status && status.repeats;
+    const r = await api("/api/repeats", { repeats: val("rp-repeats") });
+    if (status) status.repeats = r.repeats;
+    fillRepeats(r.repeats, old);
+    reply($("rp-reply"), `each page sent ${r.repeats} time${r.repeats > 1 ? "s" : ""}`, true);
+  } catch (e) { reply($("rp-reply"), e.message, false); }
+});
+$("to-templates").addEventListener("click", (e) => { e.preventDefault(); history.replaceState(null, "", location.search + "#templates"); showTab("templates"); });
+
+// ---- message templates
+let tplInUse = "";
+function showSamples(samples) {
+  $("tpl-samples").replaceChildren(...samples.map((s) => {
+    const li = document.createElement("li");
+    const cat = document.createElement("span"); cat.className = "cat"; cat.textContent = s.category;
+    li.append(cat, s.text || "(tone only)");
+    return li;
+  }));
+}
+function fillTemplates(info) {
+  tplInUse = info.text;
+  $("tpl-text").value = info.text;
+  $("tpl-path").textContent = `In use: ${info.counts.alpha} alphanumeric and ${info.counts.numeric} numeric templates. ` +
+    `"Use and save" writes ${info.path}; the defaults are in ${info.default_path}.`;
+  $("tpl-help").replaceChildren(...Object.entries(info.placeholders).map(([k, v]) => {
+    const tr = document.createElement("tr");
+    const a = document.createElement("td"); a.className = "mono"; a.textContent = `{${k}}`;
+    const b = document.createElement("td"); b.textContent = v;
+    tr.append(a, b); return tr;
+  }));
+}
+async function loadTemplates() { try { fillTemplates(await api("/api/templates")); } catch (e) { reply($("tpl-reply"), e.message, false); } }
+$("tpl-preview").addEventListener("click", async () => {
+  try {
+    const r = await api("/api/templates/preview", { text: $("tpl-text").value, count: 15 });
+    showSamples(r.samples);
+    reply($("tpl-reply"), `OK: ${r.counts.alpha} alphanumeric, ${r.counts.numeric} numeric (not in use until you press "Use")`, true);
+  } catch (e) { reply($("tpl-reply"), e.message, false); }
+});
+async function useTemplates(save) {
+  try {
+    const info = await api("/api/templates", { text: $("tpl-text").value, save });
+    fillTemplates(info);
+    reply($("tpl-reply"), save ? `in use and saved to ${info.path}` : "in use (not saved: back to the file on restart)", true);
+    showSamples((await api("/api/templates/preview", { count: 15 })).samples);
+  } catch (e) { reply($("tpl-reply"), e.message, false); }
+}
+$("tpl-apply").addEventListener("click", () => useTemplates(false));
+$("tpl-save").addEventListener("click", () => useTemplates(true));
+$("tpl-defaults").addEventListener("click", async () => {
+  try { $("tpl-text").value = (await api("/api/templates/default")).text;
+        reply($("tpl-reply"), 'defaults loaded in the editor: press "Use" to apply them', true); }
+  catch (e) { reply($("tpl-reply"), e.message, false); }
+});
+$("tpl-revert").addEventListener("click", () => { $("tpl-text").value = tplInUse; reply($("tpl-reply"), "editor reverted", true); });
+
+// ---- status and log polling
+async function poll() {
+  try {
+    status = await api("/api/status");
+    const air = status.mode === "hackrf";
+    $("mode").textContent = air ? "ON AIR" : status.mode === "file" ? "WRITING FILE" : "SIMULATION";
+    $("mode").className = "badge" + (air ? " air" : "");
+    $("chan").textContent = status.channels.map((c, i) => `${c} (${status.frequencies_mhz[i]} MHz)`).join(", ");
+    $("cycle").textContent = status.cycle; $("ssn").textContent = status.ssn;
+    $("ptime").textContent = status.network.pager_time;
+    $("netsum").textContent = `op ${status.network.operator} PA ${status.network.pa}`;
+    $("bgcount").textContent = `${status.traffic.rate}/min, ${status.traffic.sent} sent`;
+    const on = status.targets.filter((t) => t.enabled && t.rate > 0);
+    $("randsum").textContent = on.length ? on.map((t) => `${t.address} ${t.rate}/h`).join(", ") : "off";
+    if (!networkLoaded) { fillNetwork(status.network); networkLoaded = true; }
+    if (!trafficLoaded) { fillTraffic(status.traffic); fillTargets(status.targets); trafficLoaded = true; }
+    for (let t = 0; t < 16; t++) {
+      const p = status.network.ssi_preview.find((x) => x.ssit === t);
+      $("n-now-" + t).textContent = p ? p.field : "off";
+      $("n-box-" + t).classList.toggle("sent", !!p);
+    }
+    if (!repeatsLoaded) { fillRepeats(status.repeats); repeatsLoaded = true; }
+    $("tg-repeats").textContent = status.repeats;
+    trafficShares(); for (const tr of $("targets").children) tr.pct && tr.pct();  // templates may have changed
+    if (!$("r-zone").value) $("r-zone").value = status.network.zone;
+    if (!$("r-country").value) $("r-country").value = status.network.country;
+    $("mine").replaceChildren(...status.mine.map((a) => new Option("0x" + a)));
+    remoteHints();
+    $("numbers").replaceChildren(...Object.entries(status.numbers).filter(([a]) => status.mine.includes(a))
+      .map(([a, n]) => { const tr = document.createElement("tr"); tr.innerHTML = `<td class="mono">0x${a}</td><td>#${n}</td>`; return tr; }));
+  } catch (e) { $("mode").textContent = "OFFLINE"; $("mode").className = "badge"; }
+}
+async function pollLog() {
+  try {
+    const { lines } = await api("/api/log?since=" + logSince);
+    if (lines.length) {
+      logSince = lines[lines.length - 1].id;
+      const box = $("log");
+      box.append(lines.map((l) => l.text).join("\n") + "\n");
+      while (box.childNodes.length > 600) box.firstChild.remove();
+      if ($("follow").checked) box.scrollTop = box.scrollHeight;
+      if (lines.some((l) => l.text.includes("queued") || l.text.includes("cycle"))) loadHistory();
+    }
+  } catch (e) { /* the status poll shows it */ }
+}
+procChanged(); count();
+poll(); pollLog(); loadHistory(); loadTemplates();
+setInterval(poll, 2000); setInterval(pollLog, 1000);
+</script>
+</body>
+</html>

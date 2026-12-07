@@ -1,5 +1,35 @@
 # Changelog
 
+## Unreleased
+- **Web console** (`tools/kobby_web.py`): a live network controlled from a browser or a JSON API.
+  - Background traffic: random pages to made-up receivers, never waking yours (`ermes/traffic.py`).
+  - Tabs:
+    - Messages: every call type, plus the NEC preformed-message codes.
+    - Over-the-air programming, behind a confirmation.
+    - Network & SSI: SI fields, the SSI rotation, fixed fields for any SSIT, the I1 version, the pagers' date and hour.
+    - Traffic.
+  - Changes go on air from the next subsequence.
+  - Runs as a simulation without a radio.
+  - Listens on 127.0.0.1, with guards against cross-site requests, or behind a token.
+- **Random pages to your receivers:** `--random ADDRESS[:RATE]`, or the Traffic tab. Pages arrive at random, so
+  many per hour, numbered like your own pages.
+- **Repeats** can be changed while the console runs (Messages tab, `POST /api/repeats`): the default for pages,
+  programming and random pages. The Traffic tab shows the share each mix weight gives.
+- `--repeats` now defaults to 1 (was 2) in `kobby_web.py` and `kobby_tx.py serve`: one copy proved reliable with
+  the Kobby. Raise it if pages get lost.
+- **Message templates:** what random pages say, in `ermes/templates.txt`.
+  - Placeholders: phone numbers, times, dates, names, numbers, digits, choices.
+  - Edit, check, preview and save them in the "Message templates" tab; saved to `~/.config/kobby-ng/templates.txt`
+    or `--templates FILE`.
+- **Help:** a Help tab in the console, and [docs/REMOTE_PROGRAMMING.md](docs/REMOTE_PROGRAMMING.md): what each
+  over-the-air programming item does, how the message is built, and how to test it. The programming tab shows the
+  address an extra initial address gives the pager, with a button to page it, and warns when the target isn't one of
+  your receivers.
+- `protocol.Network`: `ssi_types` (custom SSIT rotation) and `ssi_fields` (fixed fields); `ssit_at()`.
+- `kobby_tx.py`:
+  - `render()` takes a clock and a log function;
+  - `remote_job()`, `latest_number_job()` and `finish_args()` are shared with the console.
+
 ## v0.5.2 (2026-12-07)
 - Writing to the pager is confirmed on real hardware: power-on message, preformed messages and settings written
   from the GUI. Docs updated, including what the "user programmable" / "edit by user" options do.

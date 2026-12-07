@@ -5,6 +5,7 @@ Every program is in `tools/` and runs from the repository root. All have `--help
 | Tool | Purpose |
 |---|---|
 | [`kobby_tx.py`](#kobby_txpy-the-transmitter) | ERMES transmitter: pages, group calls, long messages, live network, remote programming |
+| [`kobby_web.py`](#kobby_webpy-web-console) | a live network with background traffic, run from a web page or a JSON API |
 | [`ermes_rx.py`](#ermes_rxpy-capture-decoder) | decode an IQ capture (check what goes on air) |
 | [`kobby_prog.py`](#kobby_progpy-pager-programmer) | read, edit and write the pager's settings, CLI or GUI |
 | [`necrom.py`](#necrompy) | decode NEC UCP `.ROM` maps and saved files |
@@ -95,8 +96,8 @@ echo '{"address": "0x123456", "group": ["0x0ABCD6"], "text": "to both"}' | nc 12
 - **Request fields:** a line is `ADDRESS text` or a JSON object with `address`, `text`, `category`, `urgent`, `alert`,
   `group`, `long`, `home`, `charset`, `number`, `no_number`, `part_chars`, `lsb_chars`.
 - **Replies:** each request is answered with `queued 123456 #4`, or an error.
-- **Repeats:** `--repeats` (default 2) sends each page in that many subsequences, with the same number, so the pager
-  shows it once.
+- **Repeats:** `--repeats` (default 1) sends each page in that many subsequences, with the same number, so the pager
+  shows it once. Raise it if pages get lost.
 - **Listening:** the TCP port listens on 127.0.0.1 only.
 
 ### `remote`
@@ -107,8 +108,119 @@ tools/kobby_tx.py remote home_ss     --address A --sm 0b11111 --nl 0 --confirm -
 ```
 - **Items:** `address`, `paging_area` (`--set-pa`), `operator`, `home_ss` / `away_ss` (`--sm`, `--nl`).
 - **Functions:** `--function add|remove|default`.
+- **Send it to the pager's own address.** What each item does, how the message is built, and a step-by-step test:
+  [REMOTE_PROGRAMMING.md](REMOTE_PROGRAMMING.md).
 - **Only some receivers support this**, and it changes what they store. On the NEC PA3E6-1B it would touch the
   remote-programming area (0x2C-0x37), which `kobby_prog.py` cannot write back. Untested on hardware.
+
+---
+
+## `kobby_web.py`: web console
+
+A network that stays on air, like a real one, controlled from a browser. Background traffic is a stream of random
+pages to made-up receivers. Everything else can be changed while it transmits.
+
+```sh
+tools/kobby_web.py --mine 0x123456                 # simulation: no radio, to try the console
+tools/kobby_web.py --mine 0x123456 --hackrf        # on air
+tools/kobby_web.py --random 0x123456:6 --hackrf    # and page 0x123456 at random, about 6 times an hour
+# then open http://127.0.0.1:8073/
+```
+
+| Tab | |
+|---|---|
+| **Messages** | pages of every category, group calls, long messages, roaming, character sets, urgent/alert, number; buttons for the NEC preformed-message codes `--01` … `--10`; **Repeats**: how many subsequences each page is sent in by default (1-50; also used by programming and random pages); a list of what was sent and its status |
+| **Over-the-air programming** | remote programming (§10.7), behind a confirmation box. It shows the address an "extra initial address" gives the pager, with a button to page it, and warns when the address isn't one of your receivers. Also the latest message number (§10.6) |
+| **Help** | how the console works, and a guide to over-the-air programming with a test procedure |
+| **Network & SSI** | zone, country, operator, paging area, FSI, ETI, BAI; which SSI types are sent (spec, time, or a custom rotation); a fixed 14-bit field for any SSIT 0-15; the I1 version; the date and hour given to pagers |
+| **Traffic** | background pages per minute (0-120), the mix of tone/numeric/alphanumeric, the urgent share, the receivers to leave alone; **random pages to your receivers**: per receiver a rate (pages per hour), a mix and an urgent share, switched on or off. The mix is three weights (tone, numeric, alphanumeric): each page is of one kind, chosen in proportion to them, and the share each gives is shown under it |
+| **Message templates** | edit what random pages say, check and preview the result, use it now or save it; load the defaults; the list of placeholders |
+
+A transmitter log runs alongside every tab. Changes apply from the next subsequence prepared, up to
+`--buffer-seconds` plus 12 s later.
+
+| Option | Default | |
+|---|---|---|
+| `--mine A,B` | | your receivers. Background traffic never uses one of their initial addresses, so they are never woken by it. Every address you page joins the list |
+| `--traffic` | 6 | background pages per minute; 0 for none |
+| `--random ADDRESS[:RATE]` | rate 6 | send random pages to this receiver, RATE per hour (up to 600), as if people were paging it. Repeat for several receivers. They are numbered like your own pages, so the pager files each as a new message. Default mix: 1 numeric to 3 alphanumeric |
+| `--templates FILE` | `~/.config/kobby-ng/templates.txt` | the message templates: read at start (the defaults in `ermes/templates.txt` while the file doesn't exist), written when you save from the console |
+| `--repeats` | 1 | subsequences each request is sent in, 1-50; changeable in the Messages tab or with `POST /api/repeats`. Raise it to 2 or 3 if pages get lost |
+| `--port`, `--host` | 8073, 127.0.0.1 | where it listens |
+| `--token` | | require a token. Listening on anything but loopback always does; one is generated and printed if not given |
+| `--open` | | open the page in a browser |
+| `--duration` | | stop after this long (needed with `--out`) |
+
+It also takes the network and radio options of `kobby_tx.py`. Without `--hackrf` or `--out` it runs as a
+simulation: it modulates at the radio's pace and throws the samples away. Message numbers are only saved in
+`.kobby_state.json` when it is on air.
+
+**The date and hour:** the SSI carries hour, day, month and year. The minutes come from the cycle number, which
+follows the real clock, so the console moves the pagers' clock by whole hours only.
+
+### Message templates
+What random pages say, background traffic and random pages alike. The format is plain text: one template per line,
+under `[alpha]` or `[numeric]`, with `#` comments. A page picks a line of its kind at random and fills in the
+placeholders:
+
+```
+[alpha]
+Rappelle-moi au {phone}
+RDV {time} {pick:gare de Lyon|Chatelet|au cafe}
+Code porte : {digits:4}{letter}
+
+[numeric]
+{phone}
+{time:.}
+```
+
+| Placeholder | Gives |
+|---|---|
+| `{phone}`, `{mobile}`, `{landline}` | a French number: `01 45 67 89 12`, `06 …`, `01`-`05 …` |
+| `{time}`, `{time:.}` | a random time: `18h30`, `18.30` (the text after the colon is the separator) |
+| `{now}`, `{now:.}` | the time the pagers are given now |
+| `{date}`, `{date:.}` | a date in the next two weeks: `12/03`, `12.03` |
+| `{day}`, `{name}` | a day of the week, a first name |
+| `{num:10-99}`, `{digits:4}`, `{letter}` | a number in a range, random digits, a capital letter |
+| `{pick:a\|b\|c}` | one of the choices |
+| `{{`, `}}` | literal braces |
+
+Templates are checked when loaded. Each is expanded several times, and numeric ones must fit the numeric character
+set (0-9, space, `/`, `U`, `-`, `.`, `%`), so use `{time:.}` there. A file with a bad line is refused, with the line
+at fault.
+
+### API
+JSON in, JSON out. Errors come back as `{"error": "..."}` with status 400.
+
+| Request | Body | |
+|---|---|---|
+| `GET /api/status` | | mode, channels, cycle/SSN now, network and SSI (with the field each sent type carries), traffic, your receivers, calls on air, message numbers, the default repeats |
+| `GET /api/log?since=ID` | | transmitter log lines after ID |
+| `GET /api/history` | | what was sent from the console |
+| `POST /api/page` | the same fields as `serve`, plus `repeats` | a page, group call (`group`) or long message (`long`) |
+| `POST /api/remote` | `address`, `what`, `function`, `ia`, `set_pa`, `set_operator`, `zone`, `country`, `sm`, `nl`, `home`, `number`, `repeats`, **`"confirm": true`** | remote programming |
+| `POST /api/latest` | `address`, `number` (default: the last sent) | latest message number |
+| `POST /api/network` | any of `zone`, `country`, `operator`, `pa`, `fsi`, `eti`, `bai`, `ssi_mode` (`spec`/`time`/`custom`), `ssi_types` (`"0,1,2"`), `ssi_fields` (`{"3": "0x1234"}`), `ivr1` (`"2.1"`), `clock_set` (`"2005-06-30T23:00"`), `clock_hours`, `clock_reset` | change the network from the next subsequence |
+| `POST /api/repeats` | `{"repeats": 1}` | the default repeats, for requests that don't give `repeats` and for random pages |
+| `POST /api/traffic` | any of `rate`, `mix` (`{"tone": 1, "numeric": 3, "alpha": 4}`), `urgent_share`, `exclude` | change the background traffic |
+| `POST /api/random` | `{"targets": [{"address": "0x123456", "rate": 6, "mix": {"numeric": 1, "alpha": 3}, "urgent_share": 0, "enabled": true}]}` | replace the list of receivers that get random pages (an empty list stops them) |
+| `GET /api/templates` | | the templates in use (text, counts, file, placeholders) |
+| `GET /api/templates/default` | | the text of the default templates |
+| `POST /api/templates` | `text`, `save` (true to write the file) | use these templates; refused with the line at fault if one doesn't work |
+| `POST /api/templates/preview` | `text` (default: those in use), `count` | sample messages, without changing anything |
+
+Numbers can be JSON numbers or strings (`"0x123456"`, `"0b10101"`).
+
+```sh
+curl -s -H 'Content-Type: application/json' -d '{"address": "0x123456", "text": "Bonjour"}' http://127.0.0.1:8073/api/page
+curl -s -H 'Content-Type: application/json' -d '{"operator": 3, "clock_set": "2005-06-30T23:00"}' http://127.0.0.1:8073/api/network
+```
+
+**Safety:**
+- **Browser protections:** a POST must have `Content-Type: application/json` and, if it has an `Origin`, come from
+  the console's own page. Requests with another `Host` header are refused. Together these stop another web site open
+  in the same browser from making it transmit.
+- **Remote programming** needs `"confirm": true`.
 
 ---
 
