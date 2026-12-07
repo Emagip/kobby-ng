@@ -25,6 +25,7 @@ __pycache__/
 # Pager read-outs and images (personal data, kept local)
 /GOODREAD
 /*.bin
+/MY_PAGER.md
 
 # ETSI specification PDFs (free from etsi.org, not redistributed)
 /spec/
