@@ -45,11 +45,16 @@ pager answered to a different address, set by the operator. Only reading its mem
 | 2026-12-07 | Group call to both addresses | received once, filed under address 2 (`INF:`) |
 | 2026-12-07 | 1000-character message across three batches | received whole and in order |
 | 2026-12-07 | 3300-character message repeated four times | memory overflow: scrambled order, a truncated copy, error messages |
+| 2026-12-07 | Page with the text `--01` | the pager shows preformed message 1 |
 
 Details that mattered:
 - **Characters are MSB first**, as the spec says. Some decoders bit-reverse them; the pager doesn't.
 - **Message numbers:** the pager drops a repeated number, so repeating a page every 12 s is safe for short messages.
   For long messages it is not: the repeats overflow its memory.
+- **Preformed messages:** off as delivered. Once turned on, a page whose text is the shift code plus a two-digit
+  number calls up a stored text: `--01` shows preformed message 1 (`-1` or `--1` doesn't). With the "edit by user"
+  options, the user can also replace a preformed message or the power-on message with a received message, from the
+  pager's own menu.
 - **Lead-in:** a pager off-network for years scans before it locks. Sending network-only batches for 24 s before the
   page helps.
 
@@ -59,9 +64,6 @@ Details that mattered:
 - **Remote programming** (§10.7): does the PA3E6-1B implement it? Its memory has a "REMOTE" area that suggests so.
   Untested, because the programmer can't write that area back if something goes wrong.
 - **NEC's receive-inhibition message** (RIH codes SOH/HED/INH/CAN/STX): the format is unknown.
-- **Preformed messages:** how a page calls up a stored text (the shift code `--` plus a number?). Off as delivered;
-  once turned on, they show on the pager, and with the "edit by user" options the user can replace a preformed message
-  or the power-on message with a received message, from the pager's own menu.
 - **Factory test mode:** ETS 300 133-5 §4.1 requires one, but the key sequence isn't documented.
 
 ## Sources

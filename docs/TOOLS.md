@@ -58,6 +58,9 @@ Without `--hackrf` or `--out`, every command is a **dry run** that prints what i
 | `--once` / `--repeat` | send once / force repeats every subsequence |
 | `--lsb-chars` | send characters LSB first (a test option; the spec and the Kobby use MSB first) |
 
+On an NEC pager with preformed messages turned on, `--text "--01"` makes it show its stored message 1 (the shift code
+`--` and two digits).
+
 ### Timing options
 | Option | Default | |
 |---|---|---|
