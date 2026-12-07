@@ -28,7 +28,7 @@ editions 94.12.01 → 95.06.01.
 | 0x04 | urgent speaker / LED / vibrator, `PROUT PRBPS` print-out, `AREA` out-of-area indication |
 | 0x05 | `AUTDEL` auto erase, `TMDSP` **clock at standby**, `CTAF` group calls, `LMF` lost-call indication, `ERPF` repeat-call indication |
 | 0x06 | `ARTIM` auto reset 8/20 s, `DARTIM` screen reset 20/40 s, `MSGNO1/2` show message number, `TOMOD` tone-only memory |
-| 0x07 | `MEMST1..0`, `RCVINH` receiving-inhibition control, `PWRDWR` user-programmable power-on message, `WRDWR WRDENA` preformed messages |
+| 0x07 | `MEMST1..0`, `RCVINH` receiving-inhibition control, `PWRDWR` user-programmable power-on message, `WRDWR WRDENA` preformed messages (user-editable: replaced by a received message from the pager's menu) |
 | 0x08 | auto reset, memory, alert escalation (`ESCENA ESCSTP`), `ERALT` error indication |
 | 0x09 | `CRP(M)`, `LCD(M)` call/message display, `UNUEND` accept "unusual end" |
 | 0x0B-0x0F | RIH codes: SOH, HED, INH, CAN, STX (1 byte each) |

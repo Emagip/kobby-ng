@@ -159,7 +159,8 @@ tools/kobby_prog.py settings --markdown                     # the table in PA3E6
 - **Backups:** every read and every pre-write state is saved in `~/.local/share/kobby-ng/backups/`.
 - **What gets written:** only the function area (0x00-0x2B, checksum recomputed) and the messages (0x40-0xEF), and
   only the areas that changed.
-- **Status:** reading works on the real pager; writing has been tested against the simulated pager only.
+- **Status:** reading and writing both work on a real PA3E6-1B (written from the GUI: power-on message,
+  preformed messages, settings).
 
 The GUI:
 - one tab per settings group;

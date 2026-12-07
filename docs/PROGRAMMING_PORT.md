@@ -84,7 +84,7 @@ The PC sends the command letter; the pager answers `06`, then Intel HEX records,
 **Every data byte is stored and sent XOR 0xAA**: zone 2 reads as `A8`, an empty message byte (0xFF) as `55`. The
 record checksum is the usual Intel one, over the bytes as sent.
 
-### Writing (from the UCPV671.EXE disassembly; only tested against the simulated pager)
+### Writing (from the UCPV671.EXE disassembly; confirmed on a real PA3E6-1B)
 1. Send the command letter (`E` or `G`), wait for `06`, wait 200 ms.
 2. For `E`, set byte 0x2B so that 0x00-0x2B sums to 0 mod 256.
 3. Send the area as Intel HEX records of 16 bytes (`:LLAAAA00` + data XOR 0xAA + checksum), each followed by CR LF and

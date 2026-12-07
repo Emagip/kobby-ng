@@ -40,7 +40,7 @@ $ tools/kobby_tx.py page --address 0x123456 --text "Bonjour Kobby" --hackrf
 | Message spanning several batches (1000 characters) | ✅ received whole |
 | Long-message procedure, roaming, character sets, remote programming | loopback-tested only |
 | Reading the pager's memory | ✅ |
-| Writing the pager's memory | tested on a simulated pager only |
+| Writing the pager's memory | ✅ power-on message, preformed messages and settings, from the GUI |
 | PortaPack Mayhem app | not yet: IQ files play with the Replay app ([Mayhem issue #3147](https://github.com/portapack-mayhem/mayhem-firmware/issues/3147)) |
 
 ## Getting started

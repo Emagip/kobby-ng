@@ -40,7 +40,7 @@ pager answered to a different address, set by the operator. Only reading its mem
 | 2026-12-06 | Programming port: an Arduino Uno as an inverting bridge | after fixing polarity and adding a pull-up, **a full read** |
 | 2026-12-06 | Read-out | programmed address ≠ label; operator code 3. Every earlier sweep had paged the wrong address |
 | 2026-12-06 | Page to the programmed address, operator 3 | **received**: `01:Bonjour Kobby<` on address 1, `INF:…<` on address 2 |
-| 2026-12-06 | UCP's write protocol recovered from the disassembly; own programmer (`kobby_prog.py`) | reading works; writing tested on a simulated pager |
+| 2026-12-06 | UCP's write protocol recovered from the disassembly; own programmer (`kobby_prog.py`) | reading and **writing work**: new power-on message and preformed messages written from the GUI |
 | 2026-12-07 | Network controller: continuation, long messages, group calls, roaming, remote programming | loopback-tested |
 | 2026-12-07 | Group call to both addresses | received once, filed under address 2 (`INF:`) |
 | 2026-12-07 | 1000-character message across three batches | received whole and in order |
@@ -59,7 +59,9 @@ Details that mattered:
 - **Remote programming** (§10.7): does the PA3E6-1B implement it? Its memory has a "REMOTE" area that suggests so.
   Untested, because the programmer can't write that area back if something goes wrong.
 - **NEC's receive-inhibition message** (RIH codes SOH/HED/INH/CAN/STX): the format is unknown.
-- **Preformed messages:** how a page calls up a stored text (the shift code `--` plus a number?). Off on the unit read.
+- **Preformed messages:** how a page calls up a stored text (the shift code `--` plus a number?). Off as delivered;
+  once turned on, they show on the pager, and with the "edit by user" options the user can replace a preformed message
+  or the power-on message with a received message, from the pager's own menu.
 - **Factory test mode:** ETS 300 133-5 §4.1 requires one, but the key sequence isn't documented.
 
 ## Sources
