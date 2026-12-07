@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.5.2 (2026-12-07)
 - Writing to the pager is confirmed on real hardware: power-on message, preformed messages and settings written
   from the GUI. Docs updated, including what the "user programmable" / "edit by user" options do.
 - Documented calling up a preformed message: a page with the text `--01` … `--10` shows preformed message 1-10.
