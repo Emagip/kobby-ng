@@ -129,11 +129,11 @@ tools/kobby_web.py --random 0x123456:6 --hackrf    # and page 0x123456 at random
 
 | Tab | |
 |---|---|
-| **Messages** | pages of every category, group calls, long messages, roaming, character sets, urgent/alert, number; buttons for the NEC preformed-message codes `--01` … `--10`; a list of what was sent and its status |
+| **Messages** | pages of every category, group calls, long messages, roaming, character sets, urgent/alert, number; buttons for the NEC preformed-message codes `--01` … `--10`; **Repeats**: how many subsequences each page is sent in by default (1-50; also used by programming and random pages); a list of what was sent and its status |
 | **Over-the-air programming** | remote programming (§10.7), behind a confirmation box. It shows the address an "extra initial address" gives the pager, with a button to page it, and warns when the address isn't one of your receivers. Also the latest message number (§10.6) |
 | **Help** | how the console works, and a guide to over-the-air programming with a test procedure |
 | **Network & SSI** | zone, country, operator, paging area, FSI, ETI, BAI; which SSI types are sent (spec, time, or a custom rotation); a fixed 14-bit field for any SSIT 0-15; the I1 version; the date and hour given to pagers |
-| **Traffic** | background pages per minute (0-120), the mix of tone/numeric/alphanumeric, the urgent share, the receivers to leave alone; **random pages to your receivers**: per receiver a rate (pages per hour), a mix and an urgent share, switched on or off |
+| **Traffic** | background pages per minute (0-120), the mix of tone/numeric/alphanumeric, the urgent share, the receivers to leave alone; **random pages to your receivers**: per receiver a rate (pages per hour), a mix and an urgent share, switched on or off. The mix is three weights (tone, numeric, alphanumeric): each page is of one kind, chosen in proportion to them, and the share each gives is shown under it |
 | **Message templates** | edit what random pages say, check and preview the result, use it now or save it; load the defaults; the list of placeholders |
 
 A transmitter log runs alongside every tab. Changes apply from the next subsequence prepared, up to
@@ -145,7 +145,7 @@ A transmitter log runs alongside every tab. Changes apply from the next subseque
 | `--traffic` | 6 | background pages per minute; 0 for none |
 | `--random ADDRESS[:RATE]` | rate 6 | send random pages to this receiver, RATE per hour (up to 600), as if people were paging it. Repeat for several receivers. They are numbered like your own pages, so the pager files each as a new message. Default mix: 1 numeric to 3 alphanumeric |
 | `--templates FILE` | `~/.config/kobby-ng/templates.txt` | the message templates: read at start (the defaults in `ermes/templates.txt` while the file doesn't exist), written when you save from the console |
-| `--repeats` | 2 | subsequences each request is sent in |
+| `--repeats` | 2 | subsequences each request is sent in, 1-50; changeable in the Messages tab or with `POST /api/repeats`. 1 is enough when the pager receives well |
 | `--port`, `--host` | 8073, 127.0.0.1 | where it listens |
 | `--token` | | require a token. Listening on anything but loopback always does; one is generated and printed if not given |
 | `--open` | | open the page in a browser |
@@ -194,13 +194,14 @@ JSON in, JSON out. Errors come back as `{"error": "..."}` with status 400.
 
 | Request | Body | |
 |---|---|---|
-| `GET /api/status` | | mode, channels, cycle/SSN now, network and SSI (with the field each sent type carries), traffic, your receivers, calls on air, message numbers |
+| `GET /api/status` | | mode, channels, cycle/SSN now, network and SSI (with the field each sent type carries), traffic, your receivers, calls on air, message numbers, the default repeats |
 | `GET /api/log?since=ID` | | transmitter log lines after ID |
 | `GET /api/history` | | what was sent from the console |
 | `POST /api/page` | the same fields as `serve`, plus `repeats` | a page, group call (`group`) or long message (`long`) |
 | `POST /api/remote` | `address`, `what`, `function`, `ia`, `set_pa`, `set_operator`, `zone`, `country`, `sm`, `nl`, `home`, `number`, `repeats`, **`"confirm": true`** | remote programming |
 | `POST /api/latest` | `address`, `number` (default: the last sent) | latest message number |
 | `POST /api/network` | any of `zone`, `country`, `operator`, `pa`, `fsi`, `eti`, `bai`, `ssi_mode` (`spec`/`time`/`custom`), `ssi_types` (`"0,1,2"`), `ssi_fields` (`{"3": "0x1234"}`), `ivr1` (`"2.1"`), `clock_set` (`"2005-06-30T23:00"`), `clock_hours`, `clock_reset` | change the network from the next subsequence |
+| `POST /api/repeats` | `{"repeats": 1}` | the default repeats, for requests that don't give `repeats` and for random pages |
 | `POST /api/traffic` | any of `rate`, `mix` (`{"tone": 1, "numeric": 3, "alpha": 4}`), `urgent_share`, `exclude` | change the background traffic |
 | `POST /api/random` | `{"targets": [{"address": "0x123456", "rate": 6, "mix": {"numeric": 1, "alpha": 3}, "urgent_share": 0, "enabled": true}]}` | replace the list of receivers that get random pages (an empty list stops them) |
 | `GET /api/templates` | | the templates in use (text, counts, file, placeholders) |

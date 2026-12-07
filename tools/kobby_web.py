@@ -134,6 +134,7 @@ class Station:
         self.mine = set(args.mine or []) | {t.address for t in self.targets}
         self.traffic = T.Traffic(rate=args.traffic, exclude=set(self.mine), templates=self.templates)
         self.traffic.validate()
+        self.repeats = self._repeats(args.repeats)
         self.numbering = TX.Numbering()
         self.persist = bool(args.hackrf)  # message numbers are only saved when they go on air
         self.incoming = queue.Queue()
@@ -162,10 +163,24 @@ class Station:
 
     # --- requests -------------------------------------------------------------------
 
-    def _queue(self, job, kind, addresses, repeats, detail=""):
-        repeats = number(repeats, "repeats")
+    @staticmethod
+    def _repeats(value) -> int:
+        repeats = number(value, "repeats")
         if not 1 <= repeats <= 50:
             raise ValueError("repeats: 1..50")
+        return repeats
+
+    def set_repeats(self, data: dict) -> dict:
+        """How many subsequences each page is sent in when a request doesn't say: pages and programming from the
+        console or the API, and the random pages to your receivers. Background pages are always sent once."""
+        repeats = self._repeats(data.get("repeats"))
+        with self.lock:
+            self.repeats = repeats
+        self.log(f"           repeats: each page sent in {repeats} subsequence{'s' if repeats > 1 else ''}")
+        return {"repeats": repeats}
+
+    def _queue(self, job, kind, addresses, repeats, detail=""):
+        repeats = self._repeats(repeats)
         entry = {"time": time.time(), "kind": kind, "key": job.key, "text": job.text[:200], "detail": detail,
                  "status": "queued"}
         with self.lock:
@@ -199,7 +214,7 @@ class Station:
         with self.lock:
             job = TX.parse_request(json.dumps(data), self.args, self.numbering)
         kind = kind or ("group call" if group else "long message" if data.get("long") else "page")
-        return self._queue(job, kind, [address] + group, data.get("repeats", self.args.repeats))
+        return self._queue(job, kind, [address] + group, data.get("repeats", self.repeats))
 
     def remote(self, data: dict) -> dict:
         if data.get("confirm") is not True:
@@ -214,7 +229,7 @@ class Station:
                 else self.numbering.next(address)
             job = TX.remote_job(address, n, data.get("what", ""), data.get("function", "add"),
                                 home_of(data.get("home")), **values)
-        return self._queue(job, "remote", [address], data.get("repeats", self.args.repeats), job.text)
+        return self._queue(job, "remote", [address], data.get("repeats", self.repeats), job.text)
 
     def latest(self, data: dict) -> dict:
         address = number(data.get("address"), "address")
@@ -222,7 +237,7 @@ class Station:
             n = number(data["number"], "number") if data.get("number") not in (None, "") \
                 else self.numbering.state.get(f"{address:06X}", 1)
             job = TX.latest_number_job(address, n, home_of(data.get("home")))
-        return self._queue(job, "latest number", [address], data.get("repeats", self.args.repeats))
+        return self._queue(job, "latest number", [address], data.get("repeats", self.repeats))
 
     def set_network(self, data: dict) -> dict:
         changes = {}
@@ -376,7 +391,7 @@ class Station:
                               "counts": {c: len(v) for c, v in self.templates.lines.items()}},
                 "active": [{"key": j.key, "left": left} for j, left, _ in self.active],
                 "numbers": {k: v for k, v in self.numbering.state.items() if not k.startswith("_")},
-                "repeats": args.repeats,
+                "repeats": self.repeats,
                 "remote_items": sorted(pnc.REMOTE_AIN), "remote_functions": sorted(pnc.REMOTE_F),
             }
 
@@ -434,7 +449,8 @@ class Station:
 def make_handler(station: Station, token: str, allowed_hosts: set):
     routes = {"/api/page": station.page, "/api/remote": station.remote, "/api/latest": station.latest,
               "/api/network": station.set_network, "/api/traffic": station.set_traffic,
-              "/api/random": station.set_random, "/api/templates": station.set_templates,
+              "/api/random": station.set_random, "/api/repeats": station.set_repeats,
+              "/api/templates": station.set_templates,
               "/api/templates/preview": station.preview_templates}
 
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -553,7 +569,8 @@ def parse_args(argv=None):
                    help="message templates file, read at start (the defaults if it doesn't exist yet) and written "
                         "when you save from the console (default ~/.config/kobby-ng/templates.txt)")
     g.add_argument("--repeats", type=int, default=2,
-                   help="send each page in this many subsequences (default 2; the pager ignores the repeat)")
+                   help="send each page in this many subsequences, 1-50 (default 2; the pager shows it once). "
+                        "Changeable in the console")
     g.add_argument("--duration", type=float, help="stop after this many seconds (needed with --out)")
     args = ap.parse_args(argv)
     TX.finish_args(ap, args)

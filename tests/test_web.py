@@ -130,6 +130,18 @@ class TestRequests(unittest.TestCase):
         with self.assertRaises(ValueError):
             s.set_traffic({"rate": 500})
 
+    def test_default_repeats(self):
+        s = station("--repeats", "3")
+        self.assertEqual(s.page({"address": MINE, "text": "a"})["repeats"], 3)
+        self.assertEqual(s.set_repeats({"repeats": "1"}), {"repeats": 1})
+        self.assertEqual(s.status()["repeats"], 1)
+        self.assertEqual(s.page({"address": MINE, "text": "b"})["repeats"], 1)  # the new default
+        self.assertEqual(s.page({"address": MINE, "text": "c", "repeats": 4})["repeats"], 4)  # a request can say
+        for bad in (0, 51, True, "", None):
+            with self.assertRaises(ValueError, msg=bad):
+                s.set_repeats({"repeats": bad})
+        self.assertEqual(s.repeats, 1)
+
     def test_paged_addresses_join_the_exclusions(self):
         s = station()
         s.page({"address": MINE, "group": ["0x0ABCD6"], "text": "both"})
@@ -168,6 +180,16 @@ class TestRandomPages(unittest.TestCase):
         numbers = sorted({m.number for m in self.msgs})
         self.assertEqual(numbers, list(range(1, len(sent) + 1)))  # each a new message, repeats share a number
         self.assertTrue(all(m.category in ("alpha", "numeric") for m in self.msgs))  # default mix: no tone
+
+    def test_random_pages_use_the_default_repeats(self):
+        s = station("--traffic", "0", "--random", f"0x{MINE:06X}:600", "--repeats", "1")
+        s.target_rng = random.Random(2)
+        s._random_pages(datetime.datetime.now())
+        s.set_repeats({"repeats": 3})
+        s._random_pages(datetime.datetime.now())
+        repeats = [left for _, left, entry in [s.incoming.get() for _ in range(s.incoming.qsize())]]
+        self.assertIn(1, repeats)
+        self.assertIn(3, repeats)
 
     def test_set_random(self):
         s = station()
