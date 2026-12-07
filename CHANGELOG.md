@@ -11,6 +11,12 @@
   - Changes go on air from the next subsequence.
   - Runs as a simulation without a radio.
   - Listens on 127.0.0.1, with guards against cross-site requests, or behind a token.
+- **Random pages to your receivers:** `--random ADDRESS[:RATE]`, or the Traffic tab. Pages arrive at random, so
+  many per hour, numbered like your own pages.
+- **Message templates:** what random pages say, in `ermes/templates.txt`.
+  - Placeholders: phone numbers, times, dates, names, numbers, digits, choices.
+  - Edit, check, preview and save them in the "Message templates" tab; saved to `~/.config/kobby-ng/templates.txt`
+    or `--templates FILE`.
 - `protocol.Network`: `ssi_types` (custom SSIT rotation) and `ssi_fields` (fixed fields); `ssit_at()`.
 - `kobby_tx.py`:
   - `render()` takes a clock and a log function;

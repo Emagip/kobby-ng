@@ -5,6 +5,8 @@ import http.client
 import json
 import os
 import random
+import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -39,8 +41,10 @@ class CaptureSink:
 
 
 def station(*extra):
+    templates = os.path.join(tempfile.mkdtemp(), "templates.txt")  # never the user's saved templates
+    shutil.copy(T.DEFAULT_TEMPLATES, templates)
     args = W.parse_args(["--mine", f"0x{MINE:06X}", "--sample-rate", "200e3", "--if-offset", "0",
-                         "--duration", "36", *extra])
+                         "--duration", "36", "--templates", templates, *extra])
     s = W.Station(args)
     s.traffic.rng = random.Random(1)
     s.echo = False
@@ -60,8 +64,9 @@ class TestStation(unittest.TestCase):
         s = station("--traffic", "20")
         s.page({"address": f"0x{MINE:06X}", "text": "Bonjour"})
         s.remote({"address": MINE, "what": "home_ss", "sm": "0b10101", "nl": 2, "confirm": True})
+        hours = (datetime.datetime(2005, 6, 30, 23) - datetime.datetime.fromtimestamp(START).replace(minute=0, second=0))
         s.set_network({"operator": 5, "pa": 7, "ssi_mode": "custom", "ssi_types": "0,3",
-                       "ssi_fields": {"3": "0x1234"}, "clock_set": "2005-06-30T23:00"})
+                       "ssi_fields": {"3": "0x1234"}, "clock_hours": round(hours.total_seconds() / 3600)})
         cls.station = s
         cls.batches = on_air(s)
         cls.msgs = rx.messages(cls.batches)
@@ -93,8 +98,7 @@ class TestStation(unittest.TestCase):
         for b in self.batches:  # never woken by someone else's initial address
             if MINE >> 4 in b.initial_addresses:
                 self.assertTrue(any(m.address == MINE and m.batch == b.batch for m in self.msgs))
-        texts = {m.text for m in others if m.category == "alpha"}
-        self.assertTrue(texts <= set(T.ALPHA_TEXTS))
+        self.assertTrue(any(m.category == "alpha" and m.text for m in others))
 
     def test_history(self):
         self.assertEqual([h["status"] for h in self.station.history], ["sent", "sent"])
@@ -127,6 +131,14 @@ class TestRequests(unittest.TestCase):
         s.page({"address": MINE, "group": ["0x0ABCD6"], "text": "both"})
         self.assertTrue({MINE, 0x0ABCD6} <= s.traffic.exclude)
 
+    def test_clock_set_gives_that_hour_now(self):
+        s = station()
+        for minute in ("00", "59"):
+            s.set_network({"clock_set": f"2005-06-30T23:{minute}"})
+            shown = s.local_time(datetime.datetime.now().timestamp())
+            self.assertEqual((shown.year, shown.month, shown.day, shown.hour), (2005, 6, 30, 23))
+            self.assertEqual(shown.minute, datetime.datetime.now().minute)
+
     def test_clock_moves_whole_hours(self):
         s = station()
         s.set_network({"clock_hours": -3})
@@ -134,6 +146,79 @@ class TestRequests(unittest.TestCase):
         self.assertEqual(s.local_time(t).hour, 15)
         s.set_network({"clock_reset": True})
         self.assertEqual(s.clock_hours, 0)
+
+
+class TestRandomPages(unittest.TestCase):
+    """--random: pages to a chosen receiver at a set rate, numbered like any other."""
+
+    @classmethod
+    def setUpClass(cls):
+        s = station("--traffic", "0", "--random", f"0x{MINE:06X}:600")  # 600 per hour: 2 per subsequence
+        s.target_rng = random.Random(2)
+        cls.station = s
+        cls.msgs = [m for m in rx.messages(on_air(s)) if m.address == MINE]
+
+    def test_pages_arrive_numbered(self):
+        sent = [h for h in self.station.history if h["kind"] == "random page"]
+        self.assertGreaterEqual(len(sent), 2)
+        numbers = sorted({m.number for m in self.msgs})
+        self.assertEqual(numbers, list(range(1, len(sent) + 1)))  # each a new message, repeats share a number
+        self.assertTrue(all(m.category in ("alpha", "numeric") for m in self.msgs))  # default mix: no tone
+
+    def test_set_random(self):
+        s = station()
+        reply = s.set_random({"targets": [{"address": "0x0ABCD6", "rate": 30, "mix": {"tone": 1}}]})
+        self.assertEqual(reply["targets"][0]["address"], "0ABCD6")
+        self.assertIn(0x0ABCD6, s.traffic.exclude)
+        for bad in ({"address": "0x400000"}, {"address": MINE, "rate": 1000}, {"address": MINE, "mix": {"fax": 1}}):
+            with self.assertRaises(ValueError, msg=bad):
+                s.set_random({"targets": [bad]})
+        s.set_random({"targets": []})
+        self.assertEqual(s.targets, [])
+
+
+class TestTemplates(unittest.TestCase):
+    def test_default_file(self):
+        t = T.Templates.load()
+        self.assertGreater(len(t.lines["alpha"]), 10)
+        self.assertGreater(len(t.lines["numeric"]), 3)
+
+    def test_placeholders(self):
+        rng, now = random.Random(5), datetime.datetime(2026, 12, 7, 18, 4)
+        for _ in range(50):
+            self.assertRegex(T.expand("{phone}", rng), r"^0[1-7]( \d\d){4}$")
+            self.assertRegex(T.expand("{mobile}", rng), r"^0[67]( \d\d){4}$")
+            self.assertRegex(T.expand("{time}|{time:.}", rng), r"^\d\dh\d\d\|\d\d\.\d\d$")
+            self.assertRegex(T.expand("{date}", rng, now), r"^\d\d/\d\d$")
+            self.assertIn(int(T.expand("{num:10-12}", rng)), (10, 11, 12))
+            self.assertRegex(T.expand("{digits:6}{letter}", rng), r"^\d{6}[A-Z]$")
+            self.assertIn(T.expand("{pick:a|b}", rng), ("a", "b"))
+            self.assertIn(T.expand("{day}", rng), T.DAYS)
+        self.assertEqual(T.expand("{now} {now:.}", rng, now), "18h04 18.04")
+        self.assertEqual(T.expand("{{phone}} {{x", rng), "{phone} {x")
+
+    def test_bad_templates(self):
+        for bad in ("[alpha]\n{nope}", "[numeric]\n{time}", "{phone}", "[alpha]\n{num:9-1}", "[fax]\nx",
+                    "# nothing\n[alpha]\n", "[alpha]\n{pick}"):
+            with self.assertRaises(ValueError, msg=bad):
+                T.Templates.parse(bad)
+
+    def test_api_save_and_preview(self):
+        s = station()
+        text = "[alpha]\nSalut {name}\n[numeric]\n{mobile}\n"
+        preview = s.preview_templates({"text": text, "count": 20})
+        self.assertEqual(len(preview["samples"]), 20)
+        for sample in preview["samples"]:
+            self.assertRegex(sample["text"], r"^(Salut [A-Z][a-z]+|0[67]( \d\d){4})$")
+        self.assertNotEqual(s.templates.text, text)  # a preview changes nothing
+        info = s.set_templates({"text": text, "save": True})
+        self.assertEqual(info["counts"], {"alpha": 1, "numeric": 1})
+        with open(s.templates_path) as f:
+            self.assertEqual(f.read(), text)
+        self.assertIs(s.traffic.templates, s.templates)
+        with self.assertRaises(ValueError):
+            s.set_templates({"text": "[alpha]\n{oops}"})
+        self.assertEqual(s.templates.text, text)  # a bad edit leaves the templates in use alone
 
 
 class TestTraffic(unittest.TestCase):

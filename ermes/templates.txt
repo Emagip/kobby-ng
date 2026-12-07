@@ -1,0 +1,63 @@
+# kobby-ng message templates: what random pages say (background traffic and random pages to your receivers).
+#
+# One template per line, under [alpha] (alphanumeric) or [numeric]. Tone-only pages carry no text.
+# Blank lines and lines starting with # are ignored. Each page picks one line of its category at random.
+#
+# Placeholders, filled in each time:
+#   {phone}            a French number, landline or mobile: 01 45 67 89 12
+#   {mobile}           06 or 07 ...        {landline}  01-05 ...
+#   {time}             a time: 18h30       {time:.}    18.30 (any separator after the colon)
+#   {now}              the time now: 18h04 {now:.}     18.04
+#   {date}             a date in the next two weeks: 12/03     {date:.}  12.03
+#   {day}              a day of the week: lundi
+#   {name}             a first name: Julie
+#   {num:10-99}        a whole number in that range (default 1-99)
+#   {digits:4}         that many random digits (default 4)
+#   {letter}           a capital letter
+#   {pick:oui|non|peut-etre}   one of the choices
+#   {{ and }}          literal braces
+#
+# Numeric pages may only use 0-9, space, /, U, -, . and %: use {time:.} there ({date} is fine).
+# Edit this file, or the "Message templates" tab of tools/kobby_web.py (saved to ~/.config/kobby-ng/templates.txt).
+
+[alpha]
+Rappelle-moi au {phone}
+Rappelle {name} au {mobile}
+RDV {time} {pick:gare de Lyon|Chatelet|place d'Italie|devant le cine|au cafe}
+Je suis en retard, {num:5-30} min
+Appelle maman
+Appelle {name} des que possible
+OK pour ce soir {time}
+Reunion de {time} annulee
+Reunion deplacee au {day} {time}
+Ton colis est arrive
+On se retrouve au cafe a {time}
+Bon anniversaire !
+Rappeler M. {pick:Martin|Bernard|Dubois|Thomas|Robert|Petit}, urgent : {landline}
+Code porte : {digits:4}{letter}
+Je t'attends en bas
+Match reporte a {day}
+Pense au pain
+Bisous, {name}
+Diner chez {name} {day} soir ?
+Ou es-tu ? {name}
+Bien arrive. A {day} !
+CAC40 {num:1800-2100}.{digits:2} {pick:+|-}{num:0-2}.{digits:1}%
+Meteo Paris : {num:5-25}C {pick:soleil|averses|nuageux|orages}
+Trafic : bouchon {pick:A6|A1|A13|A4|peripherique} sens {pick:Paris|province}
+Loto : {num:1-9} {num:10-19} {num:20-29} {num:30-39} {num:40-49} C:{num:1-10}
+PSG-OM {num:0-4}-{num:0-4}
+Vol AF{digits:4} retarde, depart {time}
+Ta commande n.{digits:6} est prete
+Kobby : vous avez {num:2-9} nouveaux messages
+Il est {now}, tu viens ?
+
+[numeric]
+{phone}
+{phone}
+{mobile}
+{landline}
+{digits:4}
+{time:.}
+{num:100-999}
+{date} {time:.}

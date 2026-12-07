@@ -121,6 +121,7 @@ pages to made-up receivers. Everything else can be changed while it transmits.
 ```sh
 tools/kobby_web.py --mine 0x123456                 # simulation: no radio, to try the console
 tools/kobby_web.py --mine 0x123456 --hackrf        # on air
+tools/kobby_web.py --random 0x123456:6 --hackrf    # and page 0x123456 at random, about 6 times an hour
 # then open http://127.0.0.1:8073/
 ```
 
@@ -129,7 +130,8 @@ tools/kobby_web.py --mine 0x123456 --hackrf        # on air
 | **Messages** | pages of every category, group calls, long messages, roaming, character sets, urgent/alert, number; buttons for the NEC preformed-message codes `--01` … `--10`; a list of what was sent and its status |
 | **Over-the-air programming** | remote programming (§10.7), behind a confirmation box; latest message number (§10.6) |
 | **Network & SSI** | zone, country, operator, paging area, FSI, ETI, BAI; which SSI types are sent (spec, time, or a custom rotation); a fixed 14-bit field for any SSIT 0-15; the I1 version; the date and hour given to pagers |
-| **Traffic** | background pages per minute (0-120), the mix of tone/numeric/alphanumeric, the urgent share, the receivers to leave alone |
+| **Traffic** | background pages per minute (0-120), the mix of tone/numeric/alphanumeric, the urgent share, the receivers to leave alone; **random pages to your receivers**: per receiver a rate (pages per hour), a mix and an urgent share, switched on or off |
+| **Message templates** | edit what random pages say, check and preview the result, use it now or save it; load the defaults; the list of placeholders |
 
 A transmitter log runs alongside every tab. Changes apply from the next subsequence prepared, up to
 `--buffer-seconds` plus 12 s later.
@@ -138,6 +140,8 @@ A transmitter log runs alongside every tab. Changes apply from the next subseque
 |---|---|---|
 | `--mine A,B` | | your receivers. Background traffic never uses one of their initial addresses, so they are never woken by it. Every address you page joins the list |
 | `--traffic` | 6 | background pages per minute; 0 for none |
+| `--random ADDRESS[:RATE]` | rate 6 | send random pages to this receiver, RATE per hour (up to 600), as if people were paging it. Repeat for several receivers. They are numbered like your own pages, so the pager files each as a new message. Default mix: 1 numeric to 3 alphanumeric |
+| `--templates FILE` | `~/.config/kobby-ng/templates.txt` | the message templates: read at start (the defaults in `ermes/templates.txt` while the file doesn't exist), written when you save from the console |
 | `--repeats` | 2 | subsequences each request is sent in |
 | `--port`, `--host` | 8073, 127.0.0.1 | where it listens |
 | `--token` | | require a token. Listening on anything but loopback always does; one is generated and printed if not given |
@@ -150,6 +154,37 @@ simulation: it modulates at the radio's pace and throws the samples away. Messag
 
 **The date and hour:** the SSI carries hour, day, month and year. The minutes come from the cycle number, which
 follows the real clock, so the console moves the pagers' clock by whole hours only.
+
+### Message templates
+What random pages say, background traffic and random pages alike. The format is plain text: one template per line,
+under `[alpha]` or `[numeric]`, with `#` comments. A page picks a line of its kind at random and fills in the
+placeholders:
+
+```
+[alpha]
+Rappelle-moi au {phone}
+RDV {time} {pick:gare de Lyon|Chatelet|au cafe}
+Code porte : {digits:4}{letter}
+
+[numeric]
+{phone}
+{time:.}
+```
+
+| Placeholder | Gives |
+|---|---|
+| `{phone}`, `{mobile}`, `{landline}` | a French number: `01 45 67 89 12`, `06 …`, `01`-`05 …` |
+| `{time}`, `{time:.}` | a random time: `18h30`, `18.30` (the text after the colon is the separator) |
+| `{now}`, `{now:.}` | the time the pagers are given now |
+| `{date}`, `{date:.}` | a date in the next two weeks: `12/03`, `12.03` |
+| `{day}`, `{name}` | a day of the week, a first name |
+| `{num:10-99}`, `{digits:4}`, `{letter}` | a number in a range, random digits, a capital letter |
+| `{pick:a\|b\|c}` | one of the choices |
+| `{{`, `}}` | literal braces |
+
+Templates are checked when loaded. Each is expanded several times, and numeric ones must fit the numeric character
+set (0-9, space, `/`, `U`, `-`, `.`, `%`), so use `{time:.}` there. A file with a bad line is refused, with the line
+at fault.
 
 ### API
 JSON in, JSON out. Errors come back as `{"error": "..."}` with status 400.
@@ -164,6 +199,11 @@ JSON in, JSON out. Errors come back as `{"error": "..."}` with status 400.
 | `POST /api/latest` | `address`, `number` (default: the last sent) | latest message number |
 | `POST /api/network` | any of `zone`, `country`, `operator`, `pa`, `fsi`, `eti`, `bai`, `ssi_mode` (`spec`/`time`/`custom`), `ssi_types` (`"0,1,2"`), `ssi_fields` (`{"3": "0x1234"}`), `ivr1` (`"2.1"`), `clock_set` (`"2005-06-30T23:00"`), `clock_hours`, `clock_reset` | change the network from the next subsequence |
 | `POST /api/traffic` | any of `rate`, `mix` (`{"tone": 1, "numeric": 3, "alpha": 4}`), `urgent_share`, `exclude` | change the background traffic |
+| `POST /api/random` | `{"targets": [{"address": "0x123456", "rate": 6, "mix": {"numeric": 1, "alpha": 3}, "urgent_share": 0, "enabled": true}]}` | replace the list of receivers that get random pages (an empty list stops them) |
+| `GET /api/templates` | | the templates in use (text, counts, file, placeholders) |
+| `GET /api/templates/default` | | the text of the default templates |
+| `POST /api/templates` | `text`, `save` (true to write the file) | use these templates; refused with the line at fault if one doesn't work |
+| `POST /api/templates/preview` | `text` (default: those in use), `count` | sample messages, without changing anything |
 
 Numbers can be JSON numbers or strings (`"0x123456"`, `"0b10101"`).
 

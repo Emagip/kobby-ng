@@ -58,6 +58,13 @@
          background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
   .side h2 { display: flex; justify-content: space-between; align-items: center; }
   .hidden { display: none !important; }
+  #tpl-text { min-height: 420px; font-size: 13px; line-height: 1.5; white-space: pre; overflow-wrap: normal; }
+  .targets td input { width: 100%; min-width: 0; }
+  .targets td input[type=checkbox] { width: auto; }
+  .targets td { padding: 4px 4px; }
+  .samples li { font-family: var(--mono); font-size: 13px; padding: 2px 0; }
+  .samples .cat { display: inline-block; width: 64px; color: var(--muted); font-family: system-ui, sans-serif; font-size: 12px; }
+  .tpl-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
   .ssit-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
   .ssit { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font-size: 12px; }
   .ssit.sent { border-color: var(--accent); }
@@ -76,12 +83,14 @@
   <span class="stat">pagers' clock <b id="ptime">–</b></span>
   <span class="stat">network <b id="netsum">–</b></span>
   <span class="stat">background <b id="bgcount">–</b></span>
+  <span class="stat">random pages <b id="randsum">–</b></span>
 </header>
 <nav>
   <button data-tab="messages" class="on">Messages</button>
   <button data-tab="remote">Over-the-air programming</button>
   <button data-tab="network">Network &amp; SSI</button>
   <button data-tab="traffic">Traffic</button>
+  <button data-tab="templates">Message templates</button>
 </nav>
 <main>
 <div>
@@ -239,9 +248,56 @@
       <div class="row"><button class="go" id="t-apply">Apply</button><span class="reply" id="t-reply"></span></div>
     </div>
     <div class="card">
+      <h2>Random pages to your receivers</h2>
+      <p class="hint">Pages to a chosen address at random times, as if people were paging it. They are numbered
+        like your own pages, so the pager files each one as a new message. What they say comes from the
+        <a href="#templates" id="to-templates">message templates</a>.</p>
+      <table class="targets">
+        <thead><tr><th>On</th><th>Address</th><th>Per hour</th><th>Tone</th><th>Numeric</th><th>Alpha</th>
+          <th>Urgent share</th><th>About</th><th></th></tr></thead>
+        <tbody id="targets"></tbody>
+      </table>
+      <div class="row">
+        <button class="small" id="tg-add">Add a receiver</button>
+        <button class="go" id="tg-apply">Apply</button><span class="reply" id="tg-reply"></span>
+      </div>
+      <p class="hint">Mix: relative weights of each kind of page. A pager keeps a limited number of messages:
+        a few per hour is plenty.</p>
+    </div>
+    <div class="card">
       <h2>Message numbers</h2>
       <p class="hint">The last number sent to each of your receivers (1-31, then round again).</p>
       <table><tbody id="numbers"></tbody></table>
+    </div>
+  </section>
+
+  <!-- ======================= Templates ======================= -->
+  <section class="tab" id="tab-templates">
+    <div class="card">
+      <h2>Message templates</h2>
+      <p class="hint">What random pages say, both background traffic and random pages to your receivers. One
+        template per line under <code>[alpha]</code> or <code>[numeric]</code>; lines starting with
+        <code>#</code> are comments. Each page picks a line of its kind at random and fills in the placeholders.</p>
+      <textarea id="tpl-text" spellcheck="false"></textarea>
+      <div class="row">
+        <button class="small" id="tpl-preview">Check and preview</button>
+        <button class="go" id="tpl-apply">Use now</button>
+        <button class="go" id="tpl-save">Use and save</button>
+        <button class="small" id="tpl-defaults">Load the defaults</button>
+        <button class="small" id="tpl-revert">Revert to what's in use</button>
+      </div>
+      <div class="row"><span class="reply" id="tpl-reply"></span></div>
+      <p class="hint" id="tpl-path"></p>
+    </div>
+    <div class="card">
+      <h2>Preview</h2>
+      <ul class="samples" id="tpl-samples"><li class="hint">Press "Check and preview".</li></ul>
+    </div>
+    <div class="card">
+      <h2>Placeholders</h2>
+      <table><tbody id="tpl-help"></tbody></table>
+      <p class="hint">Numeric pages may only contain 0-9, space, /, U, -, . and %: use <code>{time:.}</code> there.
+        <code>{{</code> and <code>}}</code> give literal braces.</p>
     </div>
   </section>
 </div>
@@ -421,6 +477,92 @@ $("t-apply").addEventListener("click", async () => {
   catch (e) { reply($("t-reply"), e.message, false); }
 });
 
+// ---- random pages to your receivers
+function targetRow(t) {
+  const tr = document.createElement("tr");
+  const mix = t.mix || {};
+  tr.innerHTML = `<td><input type="checkbox" data-k="enabled" ${t.enabled !== false ? "checked" : ""}></td>
+    <td><input data-k="address" list="mine" class="mono" placeholder="0x123456" value="${t.address ? "0x" + t.address : ""}"></td>
+    <td><input data-k="rate" type="number" min="0" max="600" step="0.5" value="${t.rate ?? 6}"></td>
+    <td><input data-k="tone" type="number" min="0" step="1" value="${mix.tone ?? 0}"></td>
+    <td><input data-k="numeric" type="number" min="0" step="1" value="${mix.numeric ?? 1}"></td>
+    <td><input data-k="alpha" type="number" min="0" step="1" value="${mix.alpha ?? 3}"></td>
+    <td><input data-k="urgent_share" type="number" min="0" max="1" step="0.05" value="${t.urgent_share ?? 0}"></td>
+    <td class="stat" data-k="about"></td>
+    <td><button class="small" title="remove">✕</button></td>`;
+  const about = () => {
+    const r = Number(tr.querySelector('[data-k="rate"]').value);
+    tr.querySelector('[data-k="about"]').textContent = r > 0 ? `1 every ${(60 / r).toFixed(r >= 60 ? 1 : 0)} min` : "off";
+  };
+  tr.querySelector('[data-k="rate"]').addEventListener("input", about); about();
+  tr.querySelector("button").addEventListener("click", () => tr.remove());
+  return tr;
+}
+function fillTargets(targets) { $("targets").replaceChildren(...targets.map(targetRow)); }
+$("tg-add").addEventListener("click", () => $("targets").append(targetRow({ address: status && status.mine[0] })));
+$("tg-apply").addEventListener("click", async () => {
+  const get = (tr, k) => tr.querySelector(`[data-k="${k}"]`);
+  const targets = [...$("targets").children].map((tr) => ({
+    enabled: get(tr, "enabled").checked, address: get(tr, "address").value.trim(), rate: Number(get(tr, "rate").value),
+    urgent_share: Number(get(tr, "urgent_share").value),
+    mix: { tone: Number(get(tr, "tone").value), numeric: Number(get(tr, "numeric").value), alpha: Number(get(tr, "alpha").value) },
+  }));
+  try {
+    const r = await api("/api/random", { targets });
+    fillTargets(r.targets);
+    const on = r.targets.filter((t) => t.enabled && t.rate > 0);
+    reply($("tg-reply"), on.length ? on.map((t) => `0x${t.address}: ${t.rate}/h`).join(", ") : "off", true);
+  } catch (e) { reply($("tg-reply"), e.message, false); }
+});
+$("to-templates").addEventListener("click", (e) => { e.preventDefault(); history.replaceState(null, "", location.search + "#templates"); showTab("templates"); });
+
+// ---- message templates
+let tplInUse = "";
+function showSamples(samples) {
+  $("tpl-samples").replaceChildren(...samples.map((s) => {
+    const li = document.createElement("li");
+    const cat = document.createElement("span"); cat.className = "cat"; cat.textContent = s.category;
+    li.append(cat, s.text || "(tone only)");
+    return li;
+  }));
+}
+function fillTemplates(info) {
+  tplInUse = info.text;
+  $("tpl-text").value = info.text;
+  $("tpl-path").textContent = `In use: ${info.counts.alpha} alphanumeric and ${info.counts.numeric} numeric templates. ` +
+    `"Use and save" writes ${info.path}; the defaults are in ${info.default_path}.`;
+  $("tpl-help").replaceChildren(...Object.entries(info.placeholders).map(([k, v]) => {
+    const tr = document.createElement("tr");
+    const a = document.createElement("td"); a.className = "mono"; a.textContent = `{${k}}`;
+    const b = document.createElement("td"); b.textContent = v;
+    tr.append(a, b); return tr;
+  }));
+}
+async function loadTemplates() { try { fillTemplates(await api("/api/templates")); } catch (e) { reply($("tpl-reply"), e.message, false); } }
+$("tpl-preview").addEventListener("click", async () => {
+  try {
+    const r = await api("/api/templates/preview", { text: $("tpl-text").value, count: 15 });
+    showSamples(r.samples);
+    reply($("tpl-reply"), `OK: ${r.counts.alpha} alphanumeric, ${r.counts.numeric} numeric (not in use until you press "Use")`, true);
+  } catch (e) { reply($("tpl-reply"), e.message, false); }
+});
+async function useTemplates(save) {
+  try {
+    const info = await api("/api/templates", { text: $("tpl-text").value, save });
+    fillTemplates(info);
+    reply($("tpl-reply"), save ? `in use and saved to ${info.path}` : "in use (not saved: back to the file on restart)", true);
+    showSamples((await api("/api/templates/preview", { count: 15 })).samples);
+  } catch (e) { reply($("tpl-reply"), e.message, false); }
+}
+$("tpl-apply").addEventListener("click", () => useTemplates(false));
+$("tpl-save").addEventListener("click", () => useTemplates(true));
+$("tpl-defaults").addEventListener("click", async () => {
+  try { $("tpl-text").value = (await api("/api/templates/default")).text;
+        reply($("tpl-reply"), 'defaults loaded in the editor: press "Use" to apply them', true); }
+  catch (e) { reply($("tpl-reply"), e.message, false); }
+});
+$("tpl-revert").addEventListener("click", () => { $("tpl-text").value = tplInUse; reply($("tpl-reply"), "editor reverted", true); });
+
 // ---- status and log polling
 async function poll() {
   try {
@@ -433,8 +575,10 @@ async function poll() {
     $("ptime").textContent = status.network.pager_time;
     $("netsum").textContent = `op ${status.network.operator} PA ${status.network.pa}`;
     $("bgcount").textContent = `${status.traffic.rate}/min, ${status.traffic.sent} sent`;
+    const on = status.targets.filter((t) => t.enabled && t.rate > 0);
+    $("randsum").textContent = on.length ? on.map((t) => `${t.address} ${t.rate}/h`).join(", ") : "off";
     if (!networkLoaded) { fillNetwork(status.network); networkLoaded = true; }
-    if (!trafficLoaded) { fillTraffic(status.traffic); trafficLoaded = true; }
+    if (!trafficLoaded) { fillTraffic(status.traffic); fillTargets(status.targets); trafficLoaded = true; }
     for (let t = 0; t < 16; t++) {
       const p = status.network.ssi_preview.find((x) => x.ssit === t);
       $("n-now-" + t).textContent = p ? p.field : "off";
@@ -463,7 +607,7 @@ async function pollLog() {
   } catch (e) { /* the status poll shows it */ }
 }
 procChanged(); count();
-poll(); pollLog(); loadHistory();
+poll(); pollLog(); loadHistory(); loadTemplates();
 setInterval(poll, 2000); setInterval(pollLog, 1000);
 </script>
 </body>

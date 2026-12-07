@@ -13,10 +13,13 @@ The network transmits continuously, like a real one:
     then open http://127.0.0.1:8073/
 
 --mine lists your own receivers: background traffic never wakes them. Every address you page is added too.
+--random ADDRESS[:RATE] sends random pages to one of them, RATE per hour, like people paging it.
+What random pages say comes from message templates (ermes/templates.txt, editable in the console).
 
 The API takes and returns JSON (see docs/TOOLS.md):
-    GET  /api/status   /api/log?since=ID   /api/history
-    POST /api/page     /api/remote   /api/latest   /api/network   /api/traffic
+    GET  /api/status   /api/log?since=ID   /api/history   /api/templates   /api/templates/default
+    POST /api/page     /api/remote   /api/latest   /api/network   /api/traffic   /api/random
+         /api/templates   /api/templates/preview
     curl -s -H 'Content-Type: application/json' -d '{"address": "0x123456", "text": "hi"}' \\
          http://127.0.0.1:8073/api/page
 
@@ -32,6 +35,7 @@ import ipaddress
 import json
 import os
 import queue
+import random
 import secrets
 import sys
 import threading
@@ -47,6 +51,7 @@ import kobby_tx as TX  # noqa: E402
 from ermes import pnc, protocol as P, traffic as T  # noqa: E402
 
 PAGE = os.path.join(HERE, "web", "index.html")
+USER_TEMPLATES = os.path.expanduser("~/.config/kobby-ng/templates.txt")
 SSIT_NAMES = {0: "zone / hour / day", 1: "weekday / month / year", 2: "I1 version"}
 
 
@@ -69,6 +74,25 @@ def home_of(value):
         raise ValueError("home: ZONE,COUNTRY,OPERATOR")
     P.opid(*parts)
     return tuple(parts)
+
+
+def random_target(text: str) -> T.Target:
+    """ADDRESS[:RATE] for --random, RATE in pages per hour."""
+    address, _, rate = text.partition(":")
+    target = T.Target(TX.int_auto(address), float(rate) if rate else 6.0)
+    try:
+        target.validate()
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e))
+    return target
+
+
+def target_of(data: dict) -> T.Target:
+    target = T.Target(number(data.get("address"), "address"), float(data.get("rate", 6)),
+                      {k: float(v) for k, v in (data.get("mix") or {"numeric": 1, "alpha": 3}).items()},
+                      float(data.get("urgent_share", 0)), bool(data.get("enabled", True)))
+    target.validate()
+    return target
 
 
 class NullSink:
@@ -101,8 +125,14 @@ class Station:
         self.lock = threading.RLock()
         self.net = TX.network_from(args)
         self.clock_hours = 0
-        self.mine = set(args.mine or [])
-        self.traffic = T.Traffic(rate=args.traffic, exclude=set(self.mine))
+        self.templates_path = args.templates or USER_TEMPLATES
+        # the file saved to if it exists yet, else the defaults (a new --templates file is created on saving)
+        source = self.templates_path if os.path.isfile(self.templates_path) else T.DEFAULT_TEMPLATES
+        self.templates = T.Templates.load(source)
+        self.targets = list(args.random or [])
+        self.target_rng = random.Random()
+        self.mine = set(args.mine or []) | {t.address for t in self.targets}
+        self.traffic = T.Traffic(rate=args.traffic, exclude=set(self.mine), templates=self.templates)
         self.traffic.validate()
         self.numbering = TX.Numbering()
         self.persist = bool(args.hackrf)  # message numbers are only saved when they go on air
@@ -148,7 +178,7 @@ class Station:
         self.log(f"           queued {kind}: {job.key}")
         return {"queued": job.key, "repeats": repeats}
 
-    def page(self, data: dict) -> dict:
+    def page(self, data: dict, kind: str = None) -> dict:
         data = dict(data)
         address = number(data.get("address"), "address")
         if not 0 <= address <= 0x3FFFFF:
@@ -168,8 +198,8 @@ class Station:
             raise ValueError("choose a group call or the long-message procedure")
         with self.lock:
             job = TX.parse_request(json.dumps(data), self.args, self.numbering)
-        return self._queue(job, "group call" if group else "long message" if data.get("long") else "page",
-                           [address] + group, data.get("repeats", self.args.repeats))
+        kind = kind or ("group call" if group else "long message" if data.get("long") else "page")
+        return self._queue(job, kind, [address] + group, data.get("repeats", self.args.repeats))
 
     def remote(self, data: dict) -> dict:
         if data.get("confirm") is not True:
@@ -220,8 +250,10 @@ class Station:
         if data.get("clock_reset"):
             clock = 0
         elif data.get("clock_set"):
-            wanted = datetime.datetime.fromisoformat(data["clock_set"])
-            clock = round((wanted - datetime.datetime.now()).total_seconds() / 3600)
+            # whole hours between the hour wanted and the hour now: the minutes stay real
+            wanted = datetime.datetime.fromisoformat(data["clock_set"]).replace(minute=0, second=0, microsecond=0)
+            hour_now = datetime.datetime.now().replace(minute=0, second=0, microsecond=0)
+            clock = round((wanted - hour_now).total_seconds() / 3600)
         elif "clock_hours" in data:
             clock = number(data["clock_hours"], "clock_hours")
         if clock is not None and abs(clock) > 24 * 366 * 40:
@@ -241,7 +273,7 @@ class Station:
             new = T.Traffic(rate=float(data.get("rate", old.rate)),
                             mix={k: float(v) for k, v in (data.get("mix") or old.mix).items()},
                             urgent_share=float(data.get("urgent_share", old.urgent_share)),
-                            exclude=set(old.exclude))
+                            exclude=set(old.exclude), templates=self.templates)
             if "exclude" in data:
                 new.exclude = {number(a, "exclude") for a in data["exclude"]} | self.mine
             new.validate()
@@ -249,6 +281,46 @@ class Station:
             self.traffic = new
         self.log(f"           traffic: {new.rate:g} pages/min, mix {new.mix}")
         return self.traffic_status()
+
+    def set_random(self, data: dict) -> dict:
+        targets = [target_of(t) for t in data.get("targets") or []]
+        with self.lock:
+            self.targets = targets
+            addresses = {t.address for t in targets}
+            self.mine |= addresses
+            self.traffic.exclude |= addresses
+        on = [f"{t.address:06X} {t.rate:g}/h" for t in targets if t.enabled and t.rate > 0]
+        self.log(f"           random pages: {', '.join(on) or 'off'}")
+        return {"targets": [t.as_dict() for t in targets]}
+
+    def templates_info(self) -> dict:
+        return {"text": self.templates.text, "path": self.templates_path, "default_path": T.DEFAULT_TEMPLATES,
+                "counts": {c: len(v) for c, v in self.templates.lines.items()}, "placeholders": T.PLACEHOLDERS}
+
+    def set_templates(self, data: dict) -> dict:
+        templates = T.Templates.parse(str(data.get("text", "")))  # raises with the line at fault
+        if data.get("save"):
+            os.makedirs(os.path.dirname(self.templates_path), exist_ok=True)
+            with open(self.templates_path, "w", encoding="utf-8") as f:
+                f.write(templates.text if templates.text.endswith("\n") else templates.text + "\n")
+        with self.lock:
+            self.templates = templates
+            self.traffic.templates = templates
+        counts = ", ".join(f"{len(v)} {c}" for c, v in templates.lines.items())
+        self.log(f"           templates: {counts}" + (f", saved to {self.templates_path}" if data.get("save") else ""))
+        return self.templates_info()
+
+    def preview_templates(self, data: dict) -> dict:
+        templates = T.Templates.parse(data["text"]) if data.get("text") is not None else self.templates
+        count = max(1, min(number(data.get("count", 12), "count"), 100))
+        mix = {c: len(v) for c, v in templates.lines.items()}
+        rng = random.Random()
+        now = self.local_time(time.time())
+        samples = []
+        for _ in range(count):
+            category = T._category(rng, mix, templates)
+            samples.append({"category": category, "text": templates.message(category, rng, now)})
+        return {"samples": samples, "counts": mix}
 
     # --- status ---------------------------------------------------------------------
 
@@ -299,6 +371,9 @@ class Station:
                 "network": self.network_status(),
                 "traffic": self.traffic_status(),
                 "mine": sorted(f"{a:06X}" for a in self.mine),
+                "targets": [t.as_dict() for t in self.targets],
+                "templates": {"path": self.templates_path,
+                              "counts": {c: len(v) for c, v in self.templates.lines.items()}},
                 "active": [{"key": j.key, "left": left} for j, left, _ in self.active],
                 "numbers": {k: v for k, v in self.numbering.state.items() if not k.startswith("_")},
                 "repeats": args.repeats,
@@ -307,10 +382,25 @@ class Station:
 
     # --- the plan the transmitter reads ---------------------------------------------
 
+    def _random_pages(self, now):
+        """Queue this subsequence's random pages to the chosen receivers, numbered like any other page."""
+        with self.lock:
+            targets = list(self.targets)
+        for target in targets:
+            for _ in range(target.due(self.target_rng)):
+                try:
+                    category, text, urgent = target.message(self.target_rng, self.templates, now)
+                    self.page({"address": target.address, "text": text, "category": category, "urgent": urgent},
+                              kind="random page")
+                except ValueError as e:  # a random page must never stop the transmitter
+                    self.log(f"           random page to {target.address:06X} failed: {e}")
+
     def plan(self, start_epoch: float):
         limit = TX.subsequences(self.args.duration) if self.args.duration else None
         index = 0
         while not self.stop.is_set() and (limit is None or index < limit):
+            when = start_epoch + index * P.SUBSEQUENCE_SECONDS
+            self._random_pages(self.local_time(when))
             with self.lock:
                 while not self.incoming.empty():
                     item = self.incoming.get()
@@ -318,7 +408,7 @@ class Station:
                     self.active.append(item)
                 jobs = [job for job, _, _ in self.active]
                 background = []
-                for page in self.traffic.pages():
+                for page in self.traffic.pages(now=self.local_time(when)):
                     self.background += 1
                     background.append(TX.Job(f"bg{self.background} {page.address:06X}",
                                              lambda ch, page=page: pnc.individual(page), page.text, False))
@@ -343,7 +433,9 @@ class Station:
 
 def make_handler(station: Station, token: str, allowed_hosts: set):
     routes = {"/api/page": station.page, "/api/remote": station.remote, "/api/latest": station.latest,
-              "/api/network": station.set_network, "/api/traffic": station.set_traffic}
+              "/api/network": station.set_network, "/api/traffic": station.set_traffic,
+              "/api/random": station.set_random, "/api/templates": station.set_templates,
+              "/api/templates/preview": station.preview_templates}
 
     class Handler(http.server.BaseHTTPRequestHandler):
         server_version = "kobby-web"
@@ -388,6 +480,11 @@ def make_handler(station: Station, token: str, allowed_hosts: set):
             if url.path == "/api/history":
                 with station.lock:
                     return self._send(200, {"history": list(station.history)})
+            if url.path == "/api/templates":
+                return self._send(200, station.templates_info())
+            if url.path == "/api/templates/default":
+                with open(T.DEFAULT_TEMPLATES, encoding="utf-8") as f:
+                    return self._send(200, {"text": f.read(), "path": T.DEFAULT_TEMPLATES})
             self._send(404, {"error": "not found"})
 
         def do_POST(self):
@@ -450,6 +547,11 @@ def parse_args(argv=None):
                    help="your receivers, comma separated: background traffic never wakes them")
     g.add_argument("--traffic", type=float, default=6,
                    help="background pages per minute (default 6, 0 for none, up to 120)")
+    g.add_argument("--random", type=random_target, action="append", metavar="ADDRESS[:RATE]",
+                   help="send random pages to this receiver, RATE per hour (default 6); repeat for several")
+    g.add_argument("--templates", metavar="FILE",
+                   help="message templates file, read at start (the defaults if it doesn't exist yet) and written "
+                        "when you save from the console (default ~/.config/kobby-ng/templates.txt)")
     g.add_argument("--repeats", type=int, default=2,
                    help="send each page in this many subsequences (default 2; the pager ignores the repeat)")
     g.add_argument("--duration", type=float, help="stop after this many seconds (needed with --out)")

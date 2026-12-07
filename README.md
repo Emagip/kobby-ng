@@ -28,7 +28,7 @@ $ tools/kobby_tx.py page --address 0x123456 --text "Bonjour Kobby" --hackrf
   - over-the-air programming;
   - a `serve` mode that keeps a network on air and takes pages from a terminal or a TCP port.
 - **A web console** (`kobby_web.py`). It runs a live network with background traffic, from a browser or a JSON API:
-  - messages;
+  - messages, and random pages to your own pager at a rate you choose, with editable message templates;
   - over-the-air programming;
   - system information and SSI changed while on air, including the date and hour pagers are given.
 - **A reference receiver** that decodes IQ captures, for checking what goes on air with an RTL-SDR.
