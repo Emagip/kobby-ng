@@ -9,7 +9,7 @@ RTL-SDR next to the HackRF:
 
 or to check a generated file without any radio:
 
-    tools/kobby_tx.py page --address 0x00275D --text hi --out test.cs8 --duration 24
+    tools/kobby_tx.py page --address 0x123456 --text hi --out test.cs8 --duration 24
     tools/ermes_rx.py test.cs8 --sample-rate 2e6 --if-offset 250e3
 """
 

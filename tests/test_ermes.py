@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from ermes import bch, charset, modem, protocol as P, rx  # noqa: E402
 
-KOBBY = 0x00275D  # the address on the test pager's sticker
+KOBBY = 0x00275D  # any address; batch N exercises a late slot
 WHEN = datetime.datetime(2026, 12, 4, 19, 30)
 
 

@@ -65,6 +65,10 @@ CHAR_BITS = {"numeric": 4, "alpha": 7, "data": 1}
 MAX_CHARS = {"numeric": 16000, "alpha": 9000, "data": 65535}
 GROUP_INITIAL_ADDRESS = (1 << 18) - 1  # eighteen ones: CTA = this + 4-bit pointer
 
+# Remote programming (5.5.1.2.2, Tables 12-14): AIN per item, and the 2-bit function F.
+REMOTE_AIN = {"address": 0b0001, "paging_area": 0b0010, "operator": 0b0100, "home_ss": 0b1000, "away_ss": 0b0111}
+REMOTE_F = {"add": 0b00, "remove": 0b01, "default": 0b10}
+
 # I1 version advertised in SSIT 0010 (main, sub).
 IVR1 = (2, 1)
 

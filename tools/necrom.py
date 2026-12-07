@@ -4,7 +4,7 @@
 The .ROM files that ship with NEC's DOS pager programmer are text files
 (codeplug maps, field definitions, defaults) hidden behind a byte
 substitution. Every group of four byte values (c >> 2) is XORed with its own
-constant; CR and LF are left alone. The table below was recovered with known
+constant; CR and LF are left alone. The table (necpager/cipher.py) was recovered with known
 plaintext (hex digits, field names such as "bit_rate" and "parity"). Bytes
 from groups that are not solved yet come out as '?'.
 

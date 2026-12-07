@@ -3,25 +3,25 @@
 
 Examples:
     # what will be sent, no RF
-    tools/kobby_tx.py info --address 0x00275D
+    tools/kobby_tx.py info --address 0x123456
 
     # one page, streamed live to hackrf_transfer (minimum power, amp off)
-    tools/kobby_tx.py page --address 0x00275D --operator 3 --text "Bonjour" --hackrf
+    tools/kobby_tx.py page --address 0x123456 --operator 3 --text "Bonjour" --hackrf
 
     # find the operator code: 1 minute on each of 0..7, message text says which one it was
-    tools/kobby_tx.py sweep --address 0x00275D --operators 0-7 --dwell 60 --hackrf
+    tools/kobby_tx.py sweep --address 0x123456 --operators 0-7 --dwell 60 --hackrf
 
     # thorough: all 16 channels at once, each code held through a minute the pager
     # must listen to whatever its battery-saving setting (about 30 min per code)
-    tools/kobby_tx.py sweep --address 0x00275D --operators 0-7 --channel all --hnl-safe --hackrf
+    tools/kobby_tx.py sweep --address 0x123456 --operators 0-7 --channel all --hnl-safe --hackrf
 
     # group call (one text to several addresses), long-message procedure, live network
-    tools/kobby_tx.py page --address 0x00275D --group 0x00274D --text "to both" --hackrf
-    tools/kobby_tx.py page --address 0x00275D --long --text "..." --hackrf
-    tools/kobby_tx.py serve --listen 2147 --hackrf        # then: echo "0x00275D hi" | nc 127.0.0.1 2147
+    tools/kobby_tx.py page --address 0x123456 --group 0x0ABCD6 --text "to both" --hackrf
+    tools/kobby_tx.py page --address 0x123456 --long --text "..." --hackrf
+    tools/kobby_tx.py serve --listen 2147 --hackrf        # then: echo "0x123456 hi" | nc 127.0.0.1 2147
 
     # IQ file for PortaPack Mayhem's Replay app (.C16 + .TXT)
-    tools/kobby_tx.py page --address 0x00275D --operator 3 --text "Hi" --out kobby.C16 --sample-rate 500e3
+    tools/kobby_tx.py page --address 0x123456 --operator 3 --text "Hi" --out kobby.C16 --sample-rate 500e3
 
 Keep it conducted or at minimum power: 169.4-169.8125 MHz is no longer a
 paging allocation (SRD: metering, social alarms, hearing aids).
@@ -475,8 +475,8 @@ def run(planned, args):
 # --- serve: a live network that takes pages while it transmits -------------------------
 
 def parse_request(line: str, args, numbering) -> Job:
-    """'ADDRESS text' or a JSON object: {"address": "0x357F44", "text": "hi", "category":
-    "alpha|numeric|tone|data", "urgent": true, "alert": 3, "group": ["0x30D404"],
+    """'ADDRESS text' or a JSON object: {"address": "0x123456", "text": "hi", "category":
+    "alpha|numeric|tone|data", "urgent": true, "alert": 3, "group": ["0x0ABCD6"],
     "long": false, "home": [2, 8, 3], "charset": 5, "number": 7, "no_number": false}"""
     line = line.strip()
     req = argparse.Namespace(**vars(args))
@@ -637,12 +637,13 @@ def home_network(text: str) -> tuple:
 
 def add_common(p, address=True):
     if address:
-        p.add_argument("--address", type=int_auto, required=True, help="22-bit local address, e.g. 0x00275D")
+        p.add_argument("--address", type=int_auto, required=True, help="22-bit local address, e.g. 0x123456")
     p.add_argument("-v", "--verbose", action="store_true", help="print every scheduling event")
     g = p.add_argument_group("network")
     g.add_argument("--zone", type=int, default=2, help="E.212 zone digit (France: 2)")
     g.add_argument("--country", type=int, default=8, help="E.212 country digits (France: 08)")
-    g.add_argument("--operator", type=int, default=0, help="3-bit operator code (Infomobile: unknown, try 0-7)")
+    g.add_argument("--operator", type=int, default=3,
+                   help="3-bit operator code (default 3: what Kobby/Infomobile programmed into a read-out pager)")
     g.add_argument("--pa", type=int, default=0, help="paging area code 0-63")
     g.add_argument("--fsi", type=int, default=30, help="frequency subset indicator (30: every FSN)")
     g.add_argument("--channel", default="1",

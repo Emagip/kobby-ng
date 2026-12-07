@@ -235,7 +235,7 @@ def parse_message(cws, lsb_first_chars=False):
         msg.category = P.CATEGORY_NAMES[cat]
         _decode_text(msg, skip_to_word(rest), lsb_first_chars)
     elif msg.ait == P.AIT_REMOTE:
-        what = {v: k for k, v in pnc_remote_ain().items()}.get(msg.ain, f"AIN {msg.ain:04b}")
+        what = {v: k for k, v in P.REMOTE_AIN.items()}.get(msg.ain, f"AIN {msg.ain:04b}")
         f, rest = _take(rest, 2)
         remote = {"what": what, "function": {0: "add", 1: "remove", 2: "default"}.get(f, "reserved")}
         if what in ("address", "paging_area", "operator"):
@@ -249,11 +249,6 @@ def parse_message(cws, lsb_first_chars=False):
             remote["nl"], rest = _take(rest, 3)
         msg.remote = remote
     return msg
-
-
-def pnc_remote_ain():
-    from .pnc import REMOTE_AIN
-    return REMOTE_AIN
 
 
 def _parse_message_words(words, tolerance=RAW_WORD_TOLERANCE, lsb_first_chars=False):

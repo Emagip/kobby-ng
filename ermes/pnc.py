@@ -26,8 +26,8 @@ from . import bch, protocol as P
 # enough to be sent well inside that: about 9 s of message partitions.
 MAX_BACKLOG = 1500
 
-REMOTE_AIN = {"address": 0b0001, "paging_area": 0b0010, "operator": 0b0100, "home_ss": 0b1000, "away_ss": 0b0111}
-REMOTE_F = {"add": 0b00, "remove": 0b01, "default": 0b10}
+REMOTE_AIN = P.REMOTE_AIN
+REMOTE_F = P.REMOTE_F
 
 
 @dataclass

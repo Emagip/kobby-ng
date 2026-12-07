@@ -22,6 +22,9 @@ __pycache__/
 # Serial session logs
 *.log
 
-# Pager read-outs (personal data, kept local)
+# Pager read-outs and images (personal data, kept local)
 /GOODREAD
+/*.bin
+
+# ETSI specification PDFs (free from etsi.org, not redistributed)
 /spec/
