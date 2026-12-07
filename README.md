@@ -26,7 +26,8 @@ $ tools/kobby_tx.py page --address 0x123456 --text "Bonjour Kobby" --hackrf
   - messages of any length up to the system's 9000 characters;
   - the long-message procedure, group calls, roaming receivers, extra character sets;
   - over-the-air programming;
-  - a `serve` mode that keeps a network on air and takes pages from a terminal or a TCP port.
+  - a `serve` mode that keeps a network on air and takes pages from a terminal or a TCP port, optionally with
+    background traffic and random pages to your pager.
 - **A web console** (`kobby_web.py`). It runs a live network with background traffic, from a browser or a JSON API:
   - messages, and random pages to your own pager at a rate you choose, with editable message templates;
   - over-the-air programming;
@@ -84,6 +85,7 @@ tools/kobby_tx.py page --address 0x123456 --text "$(cat long.txt)" --hackrf     
 tools/kobby_tx.py page --address 0x123456 --long --text "$(cat long.txt)" --hackrf       # in parts, one every 12 s
 tools/kobby_tx.py page --address 0x123456 --numeric --text "0612345678" --urgent --hackrf
 tools/kobby_tx.py serve --listen 2147 --hackrf          # a live network: type "0x123456 hello", or use nc
+tools/kobby_tx.py serve --traffic 6 --random 0x123456:10 --hackrf   # with background traffic, and random pages to you
 tools/kobby_web.py --mine 0x123456 --hackrf             # the same with background traffic, in a browser: http://127.0.0.1:8073/
 tools/kobby_tx.py page --address 0x123456 --text hi --out KOBBY.C16 --sample-rate 500e3  # for PortaPack Replay
 tools/kobby_prog.py gui                                 # edit the pager's settings

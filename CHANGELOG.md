@@ -25,6 +25,8 @@
   over-the-air programming item does, how the message is built, and how to test it. The programming tab shows the
   address an extra initial address gives the pager, with a button to page it, and warns when the target isn't one of
   your receivers.
+- **`kobby_tx.py serve` simulated traffic:** `--traffic PER_MINUTE` (background pages), `--random ADDRESS[:RATE]`
+  (random pages to your receivers), `--mine` and `--templates`, the same options as the web console. Off by default.
 - `protocol.Network`: `ssi_types` (custom SSIT rotation) and `ssi_fields` (fixed fields); `ssit_at()`.
 - `kobby_tx.py`:
   - `render()` takes a clock and a log function;
