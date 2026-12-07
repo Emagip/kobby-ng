@@ -110,7 +110,8 @@ Every setting in NEC's ROM map for the PA3E6-1B (ERM1BV3.ROM), as `tools/kobby_p
 
 Confirmed on a PA3E6-1B:
 - **Calling up a preformed message:** with `WRD` on, a page whose text is the shift code (`CHARA`) followed by a
-  two-digit number shows that preformed message: `--01` shows `PREFORM01`.
+  two-digit number shows that preformed message: `--01` … `--10` show `PREFORM01` … `PREFORM10`. Whether it can
+  be mixed with ordinary text is untested.
 - **"User Programmble" / "Edit by User":** from the pager's menu, the user can replace the power-on message or a
   preformed message with a message the pager has received. "Fixed" means only a programmer can change them.
 
