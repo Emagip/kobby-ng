@@ -1,6 +1,7 @@
 # Changelog
 
-## Unreleased
+## v0.6.0 (2026-12-07)
+- **Confirmed on the pager:** the web console on air, and random pages from both the console and `serve`.
 - **Web console** (`tools/kobby_web.py`): a live network controlled from a browser or a JSON API.
   - Background traffic: random pages to made-up receivers, never waking yours (`ermes/traffic.py`).
   - Tabs:
