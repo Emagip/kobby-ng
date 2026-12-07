@@ -24,3 +24,4 @@ __pycache__/
 
 # Pager read-outs (personal data, kept local)
 /GOODREAD
+/spec/

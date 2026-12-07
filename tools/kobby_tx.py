@@ -15,6 +15,11 @@ Examples:
     # must listen to whatever its battery-saving setting (about 30 min per code)
     tools/kobby_tx.py sweep --address 0x00275D --operators 0-7 --channel all --hnl-safe --hackrf
 
+    # group call (one text to several addresses), long-message procedure, live network
+    tools/kobby_tx.py page --address 0x00275D --group 0x00274D --text "to both" --hackrf
+    tools/kobby_tx.py page --address 0x00275D --long --text "..." --hackrf
+    tools/kobby_tx.py serve --listen 2147 --hackrf        # then: echo "0x00275D hi" | nc 127.0.0.1 2147
+
     # IQ file for PortaPack Mayhem's Replay app (.C16 + .TXT)
     tools/kobby_tx.py page --address 0x00275D --operator 3 --text "Hi" --out kobby.C16 --sample-rate 500e3
 
@@ -24,6 +29,7 @@ paging allocation (SRD: metering, social alarms, hearing aids).
 
 import argparse
 import datetime
+import socketserver
 import json
 import math
 import os
@@ -33,13 +39,14 @@ import subprocess
 import sys
 import threading
 import time
+from dataclasses import dataclass
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, ROOT)
 
-from ermes import modem, protocol as P  # noqa: E402
+from ermes import modem, pnc, protocol as P  # noqa: E402
 
-STATE_FILE = os.path.join(ROOT, ".kobby_state.json")
+STATE_FILE = os.environ.get("KOBBY_STATE", os.path.join(ROOT, ".kobby_state.json"))
 
 
 # --- helpers --------------------------------------------------------------------------
@@ -88,6 +95,12 @@ class Numbering:
         self.state[key] = number
         return number
 
+    def next_ctap(self) -> int:
+        """Rotate the 16 group pointers so one is not reused within 12 s (10.8.2)."""
+        ctap = self.state.get("_ctap", -1) % 16 + 1 if "_ctap" in self.state else 0
+        self.state["_ctap"] = ctap % 16
+        return ctap % 16
+
     def commit(self):
         if self.explicit is None:
             save_state(self.state)
@@ -100,25 +113,59 @@ def network_from(args, operator=None, paging_area=None) -> P.Network:
         operator=args.operator if operator is None else operator,
         paging_area=args.pa if paging_area is None else paging_area,
         fsi=args.fsi,
+        eti=int(args.eti),
+        bai=int(args.bai),
         ssi_mode=args.ssi,
     )
     net.validate()
     return net
 
 
+def category_of(args) -> str:
+    return "numeric" if args.numeric else "tone" if args.tone else "data" if args.data else "alpha"
+
+
 def page_from(args, address, text, number) -> P.Page:
-    category = "numeric" if args.numeric else "tone" if args.tone else "alpha"
     page = P.Page(
         address=address,
         text=text,
-        category=category,
-        number=number,
+        category=category_of(args),
+        number=0 if getattr(args, "no_number", False) else number,
         urgent=args.urgent,
         alert=args.alert,
         lsb_first_chars=args.lsb_chars,
+        home=getattr(args, "home", None),
+        charset=getattr(args, "charset", None),
     )
     page.validate()
     return page
+
+
+@dataclass
+class Job:
+    """A call to (re)submit to every channel's controller; build(channel) -> pnc.Call."""
+
+    key: str
+    build: object
+    text: str = ""
+    repeat: bool = True  # submit again each subsequence once the previous copy is out
+
+
+def call_job(args, numbering, text=None, address=None) -> Job:
+    """The call the message options describe: individual, long-message procedure or group."""
+    address = args.address if address is None else address
+    text = args.text if text is None else text
+    page = page_from(args, address, text, numbering.next(address))
+    if getattr(args, "group", None):
+        members = [(page.address, page.number, page.home)]
+        members += [(a, numbering.next(a), page.home) for a in args.group]
+        ctap = numbering.next_ctap()
+        key = f"group {'+'.join(f'{m[0]:06X}' for m in members)} CTAP {ctap}"
+        return Job(key, lambda ch: pnc.group_call(members, page, ctap, ch), text, not args.once)
+    if getattr(args, "long", False):
+        return Job(f"{address:06X} #{page.number} long", lambda ch: pnc.long_message(page, args.part_chars),
+                   text, not args.once)
+    return Job(f"{address:06X} #{page.number}", lambda ch: pnc.individual(page), text, not args.once)
 
 
 def subsequences(seconds: float) -> int:
@@ -127,15 +174,46 @@ def subsequences(seconds: float) -> int:
 
 # --- plans: one (network, pages, label) per 12-second subsequence ------------------
 
-def plan_page(args) -> list:
-    numbering = Numbering(args.number)
+def plan_jobs(args, jobs, numbering) -> tuple:
     net = network_from(args)
-    page = page_from(args, args.address, args.text, numbering.next(args.address))
     lead = subsequences(args.lead) if args.lead > 0 else 0
     total = max(subsequences(args.duration), lead + 1)
     plan = [(net, [], "idle") for _ in range(lead)]
-    plan += [(net, [page], f"page #{page.number}") for _ in range(total - lead)]
+    plan += [(net, jobs, ", ".join(j.key for j in jobs)) for _ in range(total - lead)]
     return plan, numbering
+
+
+def plan_page(args) -> tuple:
+    numbering = Numbering(args.number)
+    return plan_jobs(args, [call_job(args, numbering)], numbering)
+
+
+def plan_remote(args) -> tuple:
+    numbering = Numbering(args.number)
+    number = numbering.next(args.address)
+    values = {}
+    if args.what in ("address", "paging_area", "operator"):
+        values.update(zone=args.zone, country=args.country, operator=args.set_operator)
+    if args.what == "address":
+        values["initial_address"] = args.ia
+    if args.what == "paging_area":
+        values["paging_area"] = args.set_pa
+    if args.what in ("home_ss", "away_ss"):
+        values.update(sm=args.sm, nl=args.nl)
+    call = pnc.remote_programming(args.address, number, args.what, args.function, getattr(args, "home", None), **values)
+    job = Job(call.label, lambda ch: pnc.remote_programming(args.address, number, args.what, args.function,
+                                                              getattr(args, "home", None), **values),
+              f"remote {args.function} {args.what} {values}", not args.once)
+    return plan_jobs(args, [job], numbering)
+
+
+def plan_latest_number(args) -> tuple:
+    numbering = Numbering(args.number)
+    number = args.number if args.number is not None else numbering.state.get(f"{args.address:06X}", 1)
+    job = Job(f"{args.address:06X} latest #{number}",
+              lambda ch: pnc.retransmit_number(args.address, number, getattr(args, "home", None)),
+              f"latest number {number}", not args.once)
+    return plan_jobs(args, [job], numbering)
 
 
 def guaranteed_cycles(address: int) -> list:
@@ -157,15 +235,15 @@ def plan_sweep(args) -> list:
         for pa in int_list(args.pas):
             net = network_from(args, operator=op, paging_area=pa)
             text = args.text.format(op=op, pa=pa, zone=args.zone, country=args.country)
-            page = page_from(args, args.address, text, numbering.next(args.address))
-            label = f"op {op} pa {pa} #{page.number}"
+            job = call_job(args, numbering, text=text)
+            label = f"op {op} pa {pa} {job.key}"
             if not args.hnl_safe:
-                plan += [(net, [page], label) for _ in range(subsequences(args.dwell))]
+                plan += [(net, [job], label) for _ in range(subsequences(args.dwell))]
                 continue
             count, minimum = 0, subsequences(args.min_dwell)
             while True:  # hold this combination until the end of the next guaranteed cycle
                 cycle, ssn, _ = P.subsequence_at(t)
-                plan.append((net, [page], label))
+                plan.append((net, [job], label))
                 count += 1
                 t += P.SUBSEQUENCE_SECONDS
                 if cycle in targets and ssn == P.SUBSEQUENCES_PER_CYCLE - 1 and count >= minimum:
@@ -296,18 +374,55 @@ def make_modulator(args):
     return modem.MultiModulator(offsets, args.sample_rate, args.if_offset, args.amplitude)
 
 
-def render(plan, args, sink, start_epoch):
+def render(plan, args, sink, start_epoch, max_drain=100):
+    """Modulate a plan (any iterable of (network, jobs, label)) from start_epoch on.
+
+    One pnc.Controller per channel keeps the message stream; when the plan ends with
+    calls still going out (long messages), idle subsequences follow until they are done."""
     mod = make_modulator(args)
-    for index, (net, pages, label) in enumerate(plan):
+    ctrls = {ch: pnc.Controller(P.Network(), ch) for ch in args.channels}
+    sent = {ch: set() for ch in args.channels}
+    shown = 0
+    index, net = 0, None
+
+    def steps():
+        nonlocal net
+        for item in plan:
+            net = item[0]
+            yield item
+        for _ in range(max_drain):
+            if all(c.idle for c in ctrls.values()):
+                return
+            yield net, [], "finishing"
+
+    for net_now, jobs, label in steps():
         t = start_epoch + index * P.SUBSEQUENCE_SECONDS
         cycle, ssn, _ = P.subsequence_at(t)
         local = datetime.datetime.fromtimestamp(t)
-        bits = [P.build_subsequence(net, cycle, ssn, ch, pages, local) for ch in args.channels]
-        stamp = datetime.datetime.fromtimestamp(t).strftime("%H:%M:%S")
-        print(f"[{stamp}] cycle {cycle:2d} ssn {ssn}  op {net.operator} pa {net.paging_area:2d}  {label}", flush=True)
+        bits = []
+        for ch, ctrl in ctrls.items():
+            ctrl.net = net_now
+            for job in jobs:
+                if ctrl.pending(job.key) or (not job.repeat and job.key in sent[ch]):
+                    continue
+                call = job.build(ch)
+                call.label = job.key
+                ctrl.submit(call)
+                sent[ch].add(job.key)
+            bits.append(ctrl.build_subsequence(cycle, ssn, local))
+        stamp = local.strftime("%H:%M:%S")
+        print(f"[{stamp}] cycle {cycle:2d} ssn {ssn}  op {net_now.operator} pa {net_now.paging_area:2d}  {label}",
+              flush=True)
+        first = ctrls[args.channels[0]]
+        for event in first.events[shown:]:
+            if event.text.startswith("warning") or args.verbose:
+                print(f"           {event.text}", flush=True)
+        shown = len(first.events)
         chunks = mod.modulate_chunks(bits[0]) if len(bits) == 1 else mod.modulate_chunks(bits)
         for chunk in chunks:
             sink.write(chunk)
+        index += 1
+    return index
 
 
 def run(planned, args):
@@ -319,7 +434,7 @@ def run(planned, args):
             if i == 0 or label != plan[i - 1][2]:
                 at = datetime.datetime.fromtimestamp(args.start_epoch + i * 12).strftime("%H:%M:%S")
                 print(f"  {at} (+{i * 12 / 60:5.1f} min): op {net.operator} pa {net.paging_area:2d}  {label}"
-                      + (f"  {pages[0].text!r}" if pages else ""))
+                      + (f"  {pages[0].text[:60]!r}" if pages else ""))
         end = datetime.datetime.fromtimestamp(args.start_epoch + len(plan) * 12).strftime("%H:%M:%S")
         print(f"  {end} end")
         return
@@ -328,10 +443,10 @@ def run(planned, args):
     if args.out:
         sink = FileSink(args.out, args.format, args)
         try:
-            render(plan, args, sink, start)
+            count = render(plan, args, sink, start)
         finally:
             sink.close()
-        print(f"wrote {args.out}: {len(plan) * 12} s at {args.sample_rate / 1e6:g} Msps, "
+        print(f"wrote {args.out}: {count * 12} s at {args.sample_rate / 1e6:g} Msps, "
               f"tune to {centre_frequency(args) / 1e6:.6f} MHz")
         return
     print(f"TX channel(s) {channel_text(args.channels)} around {group_centre(args.channels) / 1e6:.4f} MHz, "
@@ -346,6 +461,134 @@ def run(planned, args):
         print(f"stopped: {e}" if str(e) else "stopped")
     finally:
         sink.close(drain)
+
+
+# --- serve: a live network that takes pages while it transmits -------------------------
+
+def parse_request(line: str, args, numbering) -> Job:
+    """'ADDRESS text' or a JSON object: {"address": "0x357F44", "text": "hi", "category":
+    "alpha|numeric|tone|data", "urgent": true, "alert": 3, "group": ["0x30D404"],
+    "long": false, "home": [2, 8, 3], "charset": 5, "number": 7, "no_number": false}"""
+    line = line.strip()
+    req = argparse.Namespace(**vars(args))
+    req.numeric = req.tone = req.data = req.long = req.urgent = req.no_number = False
+    req.group, req.home, req.charset, req.alert, req.once = None, None, None, 0, False
+    req.lsb_chars, req.part_chars = False, 300
+    if line.startswith("{"):
+        data = json.loads(line)
+        address = int(str(data["address"]), 0)
+        text = data.get("text", "")
+        category = data.get("category", "alpha")
+        if category not in P.CATEGORIES:
+            raise ValueError(f"category must be one of {sorted(P.CATEGORIES)}")
+        req.numeric, req.tone, req.data = category == "numeric", category == "tone", category == "data"
+        req.urgent = bool(data.get("urgent", False))
+        req.alert = int(data.get("alert", 0))
+        req.long = bool(data.get("long", False))
+        req.no_number = bool(data.get("no_number", False))
+        req.group = [int(str(a), 0) for a in data.get("group", [])] or None
+        req.home = tuple(data["home"]) if data.get("home") else None
+        req.charset = data.get("charset")
+        req.lsb_chars = bool(data.get("lsb_chars", False))
+        req.part_chars = int(data.get("part_chars", 300))
+        if "number" in data:
+            numbering = Numbering(int(data["number"]))
+    else:
+        head, _, text = line.partition(" ")
+        address = int(head, 0)
+    return call_job(req, numbering, text=text, address=address)
+
+
+class Requests:
+    """Pages arriving on stdin and/or a TCP port, parsed into Jobs."""
+
+    def __init__(self, args):
+        self.args = args
+        self.queue = queue.Queue()
+        self.lock = threading.Lock()
+        self.numbering = Numbering()
+
+    def add(self, line: str) -> str:
+        if not line.strip() or line.lstrip().startswith("#"):
+            return ""
+        try:
+            with self.lock:
+                job = parse_request(line, self.args, self.numbering)
+                self.numbering.commit()
+        except Exception as e:  # noqa: BLE001  (a bad request must not stop the server)
+            return f"error: {e!r}" if not isinstance(e, ValueError) else f"error: {e}"
+        self.queue.put(job)
+        return f"queued {job.key}"
+
+    def read_stdin(self):
+        for line in sys.stdin:
+            reply = self.add(line)
+            if reply:
+                print(f"           {reply}", flush=True)
+
+    def listen(self, port: int):
+        requests = self
+
+        class Handler(socketserver.StreamRequestHandler):
+            def handle(self):
+                for raw in self.rfile:
+                    reply = requests.add(raw.decode("utf-8", "replace"))
+                    if reply:
+                        self.wfile.write((reply + "\n").encode())
+
+        server = socketserver.ThreadingTCPServer(("127.0.0.1", port), Handler)
+        server.daemon_threads = True
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        print(f"listening on 127.0.0.1:{port} (one page per line: 'ADDRESS text' or JSON)")
+
+    def plan(self):
+        net = network_from(self.args)
+        for _ in range(subsequences(self.args.lead) if self.args.lead > 0 else 0):
+            yield net, [], "idle"
+        active = []  # [job, subsequences left]
+        limit = subsequences(self.args.duration) if self.args.duration else None
+        count = 0
+        while limit is None or count < limit:
+            count += 1
+            while not self.queue.empty():
+                active.append([self.queue.get(), max(1, self.args.repeats)])
+            jobs = [j for j, _ in active]
+            yield net, jobs, ", ".join(j.key for j in jobs) or "idle"
+            for item in active:
+                item[1] -= 1
+            active = [item for item in active if item[1] > 0]
+
+
+def cmd_serve(args):
+    if not args.hackrf and not args.out:
+        raise SystemExit("serve needs --hackrf (or --out FILE with --duration, for testing)")
+    if args.out and not args.duration:
+        raise SystemExit("with --out, give --duration")
+    requests = Requests(args)
+    if args.listen:
+        requests.listen(args.listen)
+    if not args.no_stdin:
+        threading.Thread(target=requests.read_stdin, daemon=True).start()
+        print("type pages as 'ADDRESS text' (or JSON), one per line")
+    start = args.start_epoch
+    if args.out:
+        sink = FileSink(args.out, args.format, args)
+        try:
+            count = render(requests.plan(), args, sink, start)
+        finally:
+            sink.close()
+        print(f"wrote {args.out}: {count * 12} s")
+        return
+    print(f"TX channel(s) {channel_text(args.channels)}, HackRF centre {centre_frequency(args) / 1e6:.6f} MHz, "
+          f"gain {args.tx_gain} dB, amp {'ON' if args.amp else 'off'}; Ctrl-C to stop")
+    sink = HackRFSink(args)
+    try:
+        sink.zeros(int((start - time.time()) * args.sample_rate))
+        render(requests.plan(), args, sink, start)
+    except (BrokenPipeError, KeyboardInterrupt) as e:
+        print(f"stopped: {e}" if str(e) else "stopped")
+    finally:
+        sink.close(False)
 
 
 # --- commands -----------------------------------------------------------------------
@@ -366,12 +609,27 @@ def cmd_info(args):
               f"in slot {slot:2d}, {P.slot_offset_seconds(slot):7.4f} s into each 12 s subsequence")
     print(f"always awake in minutes {guaranteed_cycles(a)} of each hour (any HNL/ENL battery saving)")
     room = P.max_message_codewords(P.slot_of_batch(args.channels[0], batch)) - 2
-    print(f"max message     {room * 18 // 7 - 1} alphanumeric characters in one batch")
+    print(f"one batch holds {room * 18 // 7 - 1} alphanumeric characters; longer messages continue into the "
+          f"next batches (up to {P.MAX_CHARS['alpha']})")
     print(f"network         zone {args.zone}, country {args.country:02d}, operator {args.operator}, PA {args.pa}, FSI {args.fsi}")
 
 
-def add_common(p):
-    p.add_argument("--address", type=int_auto, required=True, help="22-bit local address, e.g. 0x00275D")
+def address_list(text: str) -> list:
+    return [int(a, 0) for a in text.split(",") if a]
+
+
+def home_network(text: str) -> tuple:
+    parts = tuple(int(x, 0) for x in text.split(","))
+    if len(parts) != 3:
+        raise argparse.ArgumentTypeError("give ZONE,COUNTRY,OPERATOR, e.g. 2,8,3")
+    P.opid(*parts)
+    return parts
+
+
+def add_common(p, address=True):
+    if address:
+        p.add_argument("--address", type=int_auto, required=True, help="22-bit local address, e.g. 0x00275D")
+    p.add_argument("-v", "--verbose", action="store_true", help="print every scheduling event")
     g = p.add_argument_group("network")
     g.add_argument("--zone", type=int, default=2, help="E.212 zone digit (France: 2)")
     g.add_argument("--country", type=int, default=8, help="E.212 country digits (France: 08)")
@@ -382,6 +640,9 @@ def add_common(p):
                    help="ERMES channel(s): 1-16 (1 = 169.425 MHz), a list like 1,8 or 'all' for the 16 at once")
     g.add_argument("--ssi", choices=("spec", "time"), default="spec",
                    help="supplementary info: 'spec' cycles all 13 types; 'time' sends zone/clock every other subsequence")
+    g.add_argument("--eti", action="store_true", help="set the external traffic indicator in every batch "
+                   "(it is set automatically in batches that address a roaming receiver)")
+    g.add_argument("--bai", action="store_true", help="set the border area indicator")
 
 
 def add_message(p, default_text):
@@ -393,6 +654,19 @@ def add_message(p, default_text):
     g.add_argument("--alert", type=int, default=0, help="alert type 0-7")
     g.add_argument("--number", type=int, help="force the message number (default: auto 1..31 per address)")
     g.add_argument("--lsb-chars", action="store_true", help="send each 7-bit character LSB first")
+    g.add_argument("--data", action="store_true", help="transparent data: --text is a string of 0/1 bits")
+    g.add_argument("--no-number", action="store_true", help="message number 0 (numbering off)")
+    g.add_argument("--long", action="store_true",
+                   help="use the long-message procedure: parts with a link counter, one per subsequence "
+                        "(default: one message that continues across batches)")
+    g.add_argument("--part-chars", type=int, default=300, help="with --long: characters per part")
+    g.add_argument("--group", type=address_list,
+                   help="group call: --address plus these addresses (comma separated) get the text once, "
+                        "through a common temporary address")
+    g.add_argument("--home", type=home_network,
+                   help="the receiver is roaming: its home network ZONE,COUNTRY,OPERATOR (sets the external bit)")
+    g.add_argument("--charset", type=int, help="additional character set number 0-31 (sent in the AIF)")
+    g.add_argument("--once", action="store_true", help="send the call once instead of every subsequence")
 
 
 def add_radio(p):
@@ -442,7 +716,52 @@ def main():
     p.add_argument("--min-dwell", type=float, default=300, help="with --hnl-safe: at least this long per combination")
     p.set_defaults(func=lambda a: run(plan_sweep(a), a))
 
+    p = sub.add_parser("serve", help="keep transmitting and send pages typed on stdin or sent to a TCP port")
+    add_common(p, address=False)
+    add_radio(p)
+    p.add_argument("--listen", type=int, help="also take pages on this TCP port (127.0.0.1)")
+    p.add_argument("--no-stdin", action="store_true")
+    p.add_argument("--repeats", type=int, default=2, help="send each page in this many subsequences (default 2; "
+                   "the pager ignores the repeat, same number)")
+    p.add_argument("--lead", type=float, default=24, help="seconds of network-only signal before taking pages")
+    p.add_argument("--duration", type=float, help="stop after this many seconds (needed with --out)")
+    p.set_defaults(func=cmd_serve)
+
+    p = sub.add_parser("remote", help="over-the-air programming of receiver parameters (ETS 300 133-4 10.7)")
+    add_common(p)
+    add_radio(p)
+    p.add_argument("what", choices=sorted(pnc.REMOTE_AIN), help="address: an extra initial address; paging_area; "
+                   "operator (associated OPID); home_ss/away_ss: subsequence mask + HNL/ENL")
+    p.add_argument("--function", choices=sorted(pnc.REMOTE_F), default="add",
+                   help="add (replace for home_ss/away_ss), remove, or default (restore)")
+    p.add_argument("--ia", type=int_auto, default=0, help="for 'address': the 18-bit initial address")
+    p.add_argument("--set-pa", type=int, default=0, help="for 'paging_area': 0-63")
+    p.add_argument("--set-operator", type=int, default=0, help="operator code sent with address/paging_area/operator")
+    p.add_argument("--sm", type=lambda t: int(t, 0), default=0b11111, help="subsequence mask, e.g. 0b11111")
+    p.add_argument("--nl", type=int, default=0, help="HNL or ENL 0-5")
+    p.add_argument("--home", type=home_network)
+    p.add_argument("--number", type=int)
+    p.add_argument("--once", action="store_true")
+    p.add_argument("--duration", type=float, default=72)
+    p.add_argument("--lead", type=float, default=24)
+    p.add_argument("--confirm", action="store_true", help="required to transmit: this changes the pager's memory")
+    p.set_defaults(func=lambda a: run(plan_remote(a), a))
+
+    p = sub.add_parser("latest-number", help="send the latest message number, so the pager can report a missed call")
+    add_common(p)
+    add_radio(p)
+    p.add_argument("--number", type=int, help="default: the last number this tool sent to the address")
+    p.add_argument("--home", type=home_network)
+    p.add_argument("--once", action="store_true")
+    p.add_argument("--duration", type=float, default=36)
+    p.add_argument("--lead", type=float, default=24)
+    p.set_defaults(func=lambda a: run(plan_latest_number(a), a))
+
     args = ap.parse_args()
+    if args.cmd == "remote" and (args.hackrf or args.out) and not args.confirm:
+        ap.error("remote programming changes what the pager stores; add --confirm to transmit")
+    if getattr(args, "group", None) and getattr(args, "long", False):
+        ap.error("choose --group or --long")
     try:
         args.channels = parse_channels(args.channel)
     except ValueError as e:
@@ -461,8 +780,8 @@ def main():
         ap.error("--tx-gain must be 0..47")
     if getattr(args, "hackrf", False) and args.out:
         ap.error("choose --hackrf or --out, not both")
-    if getattr(args, "numeric", False) and getattr(args, "tone", False):
-        ap.error("choose --numeric or --tone")
+    if sum(bool(getattr(args, k, False)) for k in ("numeric", "tone", "data")) > 1:
+        ap.error("choose one of --numeric, --tone, --data")
     args.func(args)
 
 

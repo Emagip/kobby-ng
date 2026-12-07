@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.5.0 (2026-12-07)
+- **Network controller** (`ermes/pnc.py`), following ETS 300 133-4 clause 10. It keeps one stream of message codewords
+  flowing through consecutive batches and subsequences:
+  - **Long text:** a message no longer has to fit in one batch (up to 9000 alphanumeric characters, 16 000 digits,
+    65 535 data bits). `MessageTooLong` now only means "over the system maximum".
+  - **Several calls at once:** they share batches. A new initial address waits while the stream ahead is too long for
+    its message to start within 12 s.
+  - **Long-message procedure** (`--long`): sub-messages with a link counter, one per subsequence.
+  - **Group calls** (`--group`): common temporary address pointers, rotated between calls.
+  - **Roaming receivers** (`--home Z,CC,OP`): external bit and home OPID. ETI is set in the batches that carry them.
+  - **Additional character sets** (`--charset`), transparent data (`--data`), message number 0 (`--no-number`).
+  - **Over-the-air programming** (`remote`, needs `--confirm`): initial addresses, paging area, operator, subsequence
+    mask and HNL/ENL.
+  - **`latest-number`:** sends a receiver its latest message number.
+- **`serve`:** transmits continuously and takes pages typed on stdin or sent to a TCP port, as `ADDRESS text` or JSON
+  lines.
+- **Receiver:** follows messages across batches, decodes every additional-information type, assembles long messages
+  and group calls. `ermes_rx.py` prints them.
+- `KOBBY_STATE` overrides where message numbers are kept (used by tests).
+- Found while reading the spec again: only three supplementary-information types exist (zone/time, date, version), and
+  all three were already sent.
+
 ## v0.4.0 (2026-12-06)
 - **Pager programmer** (`necpager/`, `tools/kobby_prog.py`): reads the pager through the Uno bridge without NEC's
   software, shows and edits all 88 settings from NEC's ROM map (one tab per group in the Tkinter GUI, or

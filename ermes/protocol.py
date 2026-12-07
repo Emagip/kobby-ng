@@ -47,6 +47,23 @@ _CHANNEL_ORDER = (1, 3, 5, 7, 9, 11, 13, 15, 16, 14, 12, 10, 8, 6, 4, 2)
 CHANNEL_SHIFT = {ch: i for i, ch in enumerate(_CHANNEL_ORDER)}
 
 CATEGORIES = {"tone": 0, "numeric": 1, "alpha": 2, "data": 3}
+CATEGORY_NAMES = {v: k for k, v in CATEGORIES.items()}
+
+# Additional information types (AIT, 5.5.1.2): sent in the VIF when AII = 1.
+AIT_LONG_FIRST = 0b000
+AIT_LONG_NEXT = 0b001
+AIT_REMOTE = 0b010
+AIT_MISC = 0b100
+AIT_LONG_NEXT_CHARSET = 0b101
+AIT_LONG_FIRST_CHARSET = 0b110
+AIT_CTAP = 0b111
+MISC_RETRANSMIT_NUMBER = 0b0001
+MISC_CHARSET = 0b0010
+
+# Bits per character, and the most the system carries (ETS 300 133-2 4.2, -4 10.4).
+CHAR_BITS = {"numeric": 4, "alpha": 7, "data": 1}
+MAX_CHARS = {"numeric": 16000, "alpha": 9000, "data": 65535}
+GROUP_INITIAL_ADDRESS = (1 << 18) - 1  # eighteen ones: CTA = this + 4-bit pointer
 
 # I1 version advertised in SSIT 0010 (main, sub).
 IVR1 = (2, 1)
@@ -121,10 +138,19 @@ class Page:
     urgent: bool = False
     alert: int = 0  # alert type 0..7
     lsb_first_chars: bool = False  # bit order of each character (spec: MSB first)
+    home: tuple = None  # (zone, country, operator) of a roaming receiver's home network: EB = 1 + OPID
+    charset: int = None  # additional character set 0..31 (5.5.1.2.3); None = basic set, no AIF
 
     def validate(self):
         if not 0 <= self.address < 1 << 22:
             raise ValueError("local address must fit in 22 bits")
+        if self.home is not None:
+            opid(*self.home)  # validates
+        if self.charset is not None and not 0 <= self.charset <= 31:
+            raise ValueError("additional character set must be 0..31")
+        limit = MAX_CHARS.get(self.category)
+        if limit and len(self.text) > limit:
+            raise MessageTooLong(f"{self.category} messages carry at most {limit} characters")
         if self.category not in CATEGORIES:
             raise ValueError(f"category must be one of {sorted(CATEGORIES)}")
         if not 0 <= self.number <= 31:
@@ -139,6 +165,18 @@ class Page:
     @property
     def batch(self) -> int:
         return self.address & 0xF
+
+    @property
+    def external(self) -> bool:
+        return self.home is not None
+
+
+def opid(zone: int, country: int, operator: int) -> int:
+    """13-bit operator identity: zone (3) + country (7) + operator (3)."""
+    for name, value, top in (("zone", zone, 7), ("country", country, 127), ("operator", operator, 7)):
+        if not 0 <= value <= top:
+            raise ValueError(f"{name}={value} out of range 0..{top}")
+    return zone << 10 | country << 3 | operator
 
 
 # --- system information -----------------------------------------------------------
@@ -179,49 +217,102 @@ def _char_bits(code: int, width: int, lsb_first: bool) -> list:
     return bits[::-1] if lsb_first else bits
 
 
+def header(address: int, number: int, external: bool, aii: int, vif: int) -> int:
+    """36-bit fixed message header (Figure 10)."""
+    return address << 14 | number << 9 | int(external) << 8 | aii << 7 | vif
+
+
+def normal_vif(category: str, urgent: bool, alert: int) -> int:
+    """VIF for AII = 0 (Figure 11): RSVD, category, UMI, alert."""
+    return CATEGORIES[category] << 4 | int(urgent) << 3 | alert
+
+
 def message_header(page: Page) -> int:
-    """36-bit fixed header (Figure 10) for an individual call without additional info."""
-    vif = CATEGORIES[page.category] << 4 | int(page.urgent) << 3 | page.alert
-    return page.address << 14 | page.number << 9 | 0 << 8 | 0 << 7 | vif
+    """36-bit fixed header for an individual call without additional information."""
+    return header(page.address, page.number, page.external, 0, normal_vif(page.category, page.urgent, page.alert))
 
 
-def message_data_bits(page: Page) -> list:
-    """Message characters, terminated and padded to a whole number of 18-bit words."""
-    if page.category == "tone":
+def char_codes(category: str, text: str) -> list:
+    """The message as a list of character codes (alpha 7 bit, numeric 4 bit, data 1 bit)."""
+    if category == "alpha":
+        return charset.encode_alpha(text)
+    if category == "numeric":
+        return charset.encode_numeric(text)
+    if category == "data":
+        return [int(b) for b in text if b in "01"]
+    return []
+
+
+def data_bits(category: str, codes: list, lsb_first_chars: bool = False, final: bool = True) -> list:
+    """Message data padded to whole 18-bit words (5.5.4).
+
+    `final` is False for the first and middle parts of a long message: numeric and
+    transparent data then get no filler, so those parts must fill whole codewords.
+    Alphanumeric parts always end with EOM and EOM filler.
+    """
+    if category == "tone":
         return []
-    if page.category == "alpha":
-        bits = []
-        for code in charset.encode_alpha(page.text):
-            bits += _char_bits(code, 7, page.lsb_first_chars)
-        filler = _char_bits(charset.EOM, 7, page.lsb_first_chars)
+    width = CHAR_BITS[category]
+    bits = []
+    for code in codes:
+        bits += _char_bits(code, width, lsb_first_chars) if category == "alpha" else _bits(code, width)
+    if category == "alpha":
+        filler = _char_bits(charset.EOM, 7, lsb_first_chars)
         bits += filler
-    elif page.category == "numeric":
-        bits = []
-        for code in charset.encode_numeric(page.text):
-            bits += _bits(code, 4)
+    elif category == "numeric":
         if not bits:
             return []
         filler = _bits(charset.NUMERIC_SPACE, 4)
-    else:  # transparent data: text is a string of '0'/'1'
-        bits = [int(b) for b in page.text if b in "01"] + [1]
+    else:
+        if final:
+            bits += [1]
         filler = [0]
+    if not final and category != "alpha":
+        if len(bits) % bch.INFO_BITS:
+            raise ValueError("a non-final numeric/data part must fill whole codewords")
+        return bits
     while len(bits) % bch.INFO_BITS:
         bits += filler[: bch.INFO_BITS - len(bits) % bch.INFO_BITS]
     return bits
 
 
-def page_codewords(page: Page) -> list:
-    """BCH-coded header + data codewords of one message (delimiters not included)."""
-    page.validate()
-    header = message_header(page)
-    words = [bch.encode(header >> 18), bch.encode(header & bch.INFO_MASK)]
-    data = message_data_bits(page)
-    for i in range(0, len(data), bch.INFO_BITS):
+def message_data_bits(page: Page) -> list:
+    """Message characters, terminated and padded to a whole number of 18-bit words."""
+    return data_bits(page.category, char_codes(page.category, page.text), page.lsb_first_chars)
+
+
+def encode_message(head: int, prefix: list = (), data: list = ()) -> list:
+    """BCH codewords of one message: 36-bit header, then OPID/AIF bits (zero-padded to a
+    codeword, 5.5.2), then the data bits (already a whole number of words)."""
+    prefix = list(prefix)
+    if prefix:
+        prefix += [0] * (-len(prefix) % bch.INFO_BITS)
+    payload = prefix + list(data)
+    if len(payload) % bch.INFO_BITS:
+        raise ValueError("message data must fill whole codewords")
+    words = [bch.encode(head >> 18), bch.encode(head & bch.INFO_MASK)]
+    for i in range(0, len(payload), bch.INFO_BITS):
         chunk = 0
-        for bit in data[i : i + bch.INFO_BITS]:
+        for bit in payload[i : i + bch.INFO_BITS]:
             chunk = chunk << 1 | bit
         words.append(bch.encode(chunk))
     return words
+
+
+def opid_bits(home) -> list:
+    return _bits(opid(*home), 13) if home is not None else []
+
+
+def page_codewords(page: Page) -> list:
+    """BCH-coded header + data codewords of one message (delimiters not included)."""
+    page.validate()
+    data = message_data_bits(page)
+    if page.charset is None or page.category == "tone":
+        return encode_message(message_header(page), opid_bits(page.home), data)
+    # 5.5.1.2.3: AIT = miscellaneous, AIN = character set; AIF = UMI, alert, set, category
+    aif = [int(page.urgent)] + _bits(page.alert, 3) + _bits(page.charset, 5) + _bits(CATEGORIES[page.category], 2)
+    head = header(page.address, page.number, page.external, 1, AIT_MISC << 4 | MISC_CHARSET)
+    return encode_message(head, opid_bits(page.home) + aif, data)
 
 
 def max_message_codewords(slot: int, initial_addresses: int = 1) -> int:

@@ -6,7 +6,7 @@ An **ERMES** paging transmitter for HackRF / PortaPack, written to bring a 1990s
 As far as I can tell this is the first open-source ERMES *encoder*. Public tools only decode ERMES.
 Everything is built from the ETSI standard ETS 300 133 (free from etsi.org).
 
-## Status (v0.4.0)
+## Status (v0.5.0)
 
 | | |
 |---|---|
@@ -17,7 +17,8 @@ Everything is built from the ETSI standard ETS 300 133 (free from etsi.org).
 | **Received by the real pager** | ✅ 2026-12-06: alphanumeric pages on both of a Kobby's addresses (personal and `INF:` information service) |
 | Reading the pager's settings (Arduino bridge + NEC UCP in DOSBox-X) | ✅ [how](docs/NEC_PA3E6-1B_CODEPLUG.md#reading-a-pager-confirmed-2026-12-06) |
 | Pager programmer (`kobby_prog.py`: read, edit, write, GUI) | reading ✅; writing tested on a simulated pager only, not yet on the real one |
-| Long (multi-batch) messages, group calls, over-the-air programming | not yet |
+| Network controller: messages across batches (up to 9000 characters), long-message procedure, group calls, roaming receivers, character sets, over-the-air programming, live `serve` mode | ✅ loopback-tested against the reference receiver; not yet tried on the pager |
+| PortaPack Mayhem app | not yet ([issue #3147](https://github.com/portapack-mayhem/mayhem-firmware/issues/3147)) |
 
 ## Quick start
 
@@ -31,6 +32,11 @@ tools/kobby_tx.py info --address 0x357F44 --operator 3
 
 # 2. send a page
 tools/kobby_tx.py page --address 0x357F44 --operator 3 --text "Salut depuis 2026" --hackrf
+
+# more: long text continues across batches on its own; other call types
+tools/kobby_tx.py page --address 0x357F44 --operator 3 --group 0x30D404 --text "to both" --hackrf   # group call
+tools/kobby_tx.py page --address 0x357F44 --operator 3 --long --text "..." --hackrf                # long-message procedure
+tools/kobby_tx.py serve --operator 3 --listen 2147 --hackrf     # keep transmitting; type 'ADDRESS text' lines
 
 # can't read the pager? sweep instead; each step pages "OPx PAy" so the screen says which code worked
 tools/kobby_tx.py sweep --address 0x357F44 --operators 0-7 --channel all --hnl-safe --hackrf
@@ -100,7 +106,8 @@ LO leakage stays off-channel. Keep the antenna off or use an attenuator, with th
 | `ermes/protocol.py` | batches, subsequences, SI/SSI, message encoding, channel timing |
 | `ermes/charset.py` | ERMES alphanumeric (≈ GSM 03.38) and numeric sets |
 | `ermes/modem.py` | 4-FSK modulator / discriminator, IQ formats |
-| `ermes/rx.py` | reference receiver |
+| `ermes/pnc.py` | network controller: schedules calls across batches (long, group, remote programming…) |
+| `ermes/rx.py` | reference receiver (follows messages across batches, assembles long messages and group calls) |
 | `tools/kobby_tx.py` | transmitter CLI |
 | `tools/ermes_rx.py` | capture decoder |
 | `necpager/` | pager programmer: ROM-map parser (`rommap`), serial protocol (`link`), GUI, simulated pager |

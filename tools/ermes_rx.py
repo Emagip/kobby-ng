@@ -58,8 +58,40 @@ def main():
                   f"op {b.operator} pa {b.paging_area} fsi {b.fsi}  ssit {b.ssit} ssif 0x{b.ssif:04X}  "
                   f"IA {b.initial_addresses}  fixed {b.corrected} bad {b.errors}")
         for m in b.messages:
-            print(f"          -> 0x{m.address:06X} (batch {m.batch_letter}) #{m.number} {m.category}: {m.text!r}"
-                  f"  fixed {m.corrected} bad {m.errors}")
+            print(f"          -> {describe(m)}  fixed {m.corrected} bad {m.errors}")
+    msgs = rx.messages(batches)
+    longs = [m for m in rx.assemble_long(msgs) if m.ait is not None and m.link_counter is not None]
+    groups = rx.resolve_group_calls(msgs)
+    if longs or groups:
+        print("assembled:")
+    for m in longs:
+        state = "complete" if m.ain == 0 else "INCOMPLETE"
+        print(f"  long message 0x{m.address:06X} #{m.number} {m.category}, {m.data_bits}/{m.link_counter} bits, "
+              f"{state}: {m.text!r}")
+    for members, numbers, cta in groups:
+        who = ", ".join(f"0x{a:06X} #{n}" for a, n in zip(members, numbers)) or "(members not received)"
+        print(f"  group call to {who}: {cta.category} {cta.text!r}")
+
+
+def describe(m) -> str:
+    to = f"0x{m.address:06X} (batch {m.batch_letter}) #{m.number}"
+    if m.external:
+        to += f" roaming, home OPID 0x{m.opid:04X}"
+    flags = (" urgent" if m.urgent else "") + (f" alert {m.alert}" if m.alert else "")
+    if m.address >> 4 == P.GROUP_INITIAL_ADDRESS:
+        to = f"CTA 0x{m.address:06X} (group pointer {m.address & 0xF}) #{m.number}"
+    if m.ait is None:
+        return f"{to}{flags} {m.category}: {m.text!r}"
+    if m.ctap is not None:
+        return f"{to}: group call follows on pointer {m.ctap}"
+    if m.remote is not None:
+        return f"{to}: REMOTE PROGRAMMING {m.remote}"
+    if m.ait == P.AIT_MISC and m.ain == P.MISC_RETRANSMIT_NUMBER:
+        return f"{to}: latest message number"
+    if m.link_counter is not None:
+        return f"{to}{flags} long-message part, {m.data_bits}/{m.link_counter} bits {m.category}: {m.text!r}"
+    cs = f" charset {m.charset}" if m.charset is not None else ""
+    return f"{to}{flags}{cs} {m.category}: {m.text!r}"
 
 
 if __name__ == "__main__":
