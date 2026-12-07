@@ -27,6 +27,10 @@ $ tools/kobby_tx.py page --address 0x123456 --text "Bonjour Kobby" --hackrf
   - the long-message procedure, group calls, roaming receivers, extra character sets;
   - over-the-air programming;
   - a `serve` mode that keeps a network on air and takes pages from a terminal or a TCP port.
+- **A web console** (`kobby_web.py`). It runs a live network with background traffic, from a browser or a JSON API:
+  - messages;
+  - over-the-air programming;
+  - system information and SSI changed while on air, including the date and hour pagers are given.
 - **A reference receiver** that decodes IQ captures, for checking what goes on air with an RTL-SDR.
 - **A pager programmer** for NEC ERMES pagers. It talks to the programming port through an Arduino and reads, edits
   and writes every setting, from the command line or a GUI. It works from NEC's own model definition files.
@@ -80,6 +84,7 @@ tools/kobby_tx.py page --address 0x123456 --text "$(cat long.txt)" --hackrf     
 tools/kobby_tx.py page --address 0x123456 --long --text "$(cat long.txt)" --hackrf       # in parts, one every 12 s
 tools/kobby_tx.py page --address 0x123456 --numeric --text "0612345678" --urgent --hackrf
 tools/kobby_tx.py serve --listen 2147 --hackrf          # a live network: type "0x123456 hello", or use nc
+tools/kobby_web.py --mine 0x123456 --hackrf             # the same with background traffic, in a browser: http://127.0.0.1:8073/
 tools/kobby_tx.py page --address 0x123456 --text hi --out KOBBY.C16 --sample-rate 500e3  # for PortaPack Replay
 tools/kobby_prog.py gui                                 # edit the pager's settings
 ```

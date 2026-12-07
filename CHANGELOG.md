@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+- **Web console** (`tools/kobby_web.py`): a live network controlled from a browser or a JSON API.
+  - Background traffic: random pages to made-up receivers, never waking yours (`ermes/traffic.py`).
+  - Tabs:
+    - Messages: every call type, plus the NEC preformed-message codes.
+    - Over-the-air programming, behind a confirmation.
+    - Network & SSI: SI fields, the SSI rotation, fixed fields for any SSIT, the I1 version, the pagers' date and hour.
+    - Traffic.
+  - Changes go on air from the next subsequence.
+  - Runs as a simulation without a radio.
+  - Listens on 127.0.0.1, with guards against cross-site requests, or behind a token.
+- `protocol.Network`: `ssi_types` (custom SSIT rotation) and `ssi_fields` (fixed fields); `ssit_at()`.
+- `kobby_tx.py`:
+  - `render()` takes a clock and a log function;
+  - `remote_job()`, `latest_number_job()` and `finish_args()` are shared with the console.
+
 ## v0.5.2 (2026-12-07)
 - Writing to the pager is confirmed on real hardware: power-on message, preformed messages and settings written
   from the GUI. Docs updated, including what the "user programmable" / "edit by user" options do.

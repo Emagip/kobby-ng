@@ -11,7 +11,7 @@ one is 190. On channel 1, slot n carries batch n; other channels are shifted
 (Figure 3) so a scanning pager can step through channels without missing its batch.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import datetime
 
 from . import bch, charset
@@ -116,10 +116,21 @@ class Network:
     # 'time': only zone/hour/date (0) and day/month/year (1), alternating per subsequence,
     #         so every batch gets the zone code every 24 s (helps early I1 01.xx pagers).
     ssi_mode: str = "spec"
+    # Experiments: a custom SSIT rotation (one step per batch, like 'spec') used when
+    # not empty, and fixed 14-bit fields that replace what an SSIT would carry.
+    ssi_types: tuple = ()
+    ssi_fields: dict = field(default_factory=dict)
 
     def validate(self):
         if self.ssi_mode not in ("spec", "time"):
             raise ValueError("ssi_mode must be 'spec' or 'time'")
+        if any(not 0 <= t <= 15 for t in self.ssi_types):
+            raise ValueError("SSIT values are 4 bits: 0..15")
+        for t, value in self.ssi_fields.items():
+            if not 0 <= t <= 15 or not 0 <= value < 1 << 14:
+                raise ValueError(f"SSI field override {t}: {value} (SSIT 0..15, field 0..0x3FFF)")
+        if not (0 <= self.ivr1[0] < 128 and 0 <= self.ivr1[1] < 128):
+            raise ValueError("I1 version numbers are 7 bits: 0..127")
         checks = (("zone", 7), ("country", 127), ("operator", 7), ("paging_area", 63), ("fsi", 31), ("eti", 1), ("bai", 1))
         for name, top in checks:
             value = getattr(self, name)
@@ -197,17 +208,29 @@ def ssit_for(cycle: int, ssn: int, slot: int) -> int:
     return (cycle * SUBSEQUENCES_PER_CYCLE * BATCHES + ssn * BATCHES + slot) % 13
 
 
+def ssit_at(net: Network, cycle: int, ssn: int, slot: int) -> int:
+    """The SSIT a network sends in a given batch slot."""
+    if net.ssi_types:
+        step = cycle * SUBSEQUENCES_PER_CYCLE * BATCHES + ssn * BATCHES + slot
+        return net.ssi_types[step % len(net.ssi_types)]
+    if net.ssi_mode == "time":
+        return (cycle * SUBSEQUENCES_PER_CYCLE + ssn) % 2
+    return ssit_for(cycle, ssn, slot)
+
+
 def supplementary_information(net: Network, ssit: int, local: datetime.datetime) -> int:
     """The 18-bit SSI word: SSIT (4 bits) + SSIF (14 bits)."""
-    if ssit == 0:  # zone / hour / date
-        field = net.zone << 11 | local.hour << 6 | local.day << 1
+    if ssit in net.ssi_fields:
+        ssif = net.ssi_fields[ssit]
+    elif ssit == 0:  # zone / hour / date
+        ssif = net.zone << 11 | local.hour << 6 | local.day << 1
     elif ssit == 1:  # day of week / month / year
-        field = local.isoweekday() << 11 | local.month << 7 | (local.year - 1990) & 0x7F
+        ssif = local.isoweekday() << 11 | local.month << 7 | (local.year - 1990) & 0x7F
     elif ssit == 2:  # I1 version of the network
-        field = net.ivr1[0] << 7 | net.ivr1[1]
+        ssif = net.ivr1[0] << 7 | net.ivr1[1]
     else:  # reserved for future definition: default zero
-        field = 0
-    return ssit << 14 | field
+        ssif = 0
+    return ssit << 14 | ssif
 
 
 # --- messages ----------------------------------------------------------------------
@@ -363,11 +386,7 @@ def build_batch(net: Network, cycle: int, ssn: int, slot: int, channel: int, pag
     k = (length - BATCH_OVERHEAD - i - j) // CODEBLOCK
 
     si1, si2 = system_information(net, cycle, ssn, batch)
-    if net.ssi_mode == "time":
-        ssit = (cycle * SUBSEQUENCES_PER_CYCLE + ssn) % 2
-    else:
-        ssit = ssit_for(cycle, ssn, slot)
-    ssi = supplementary_information(net, ssit, local_time)
+    ssi = supplementary_information(net, ssit_at(net, cycle, ssn, slot), local_time)
     head = [PREAMBLE, SYNC_WORD, bch.encode(si1), bch.encode(si2), bch.encode(ssi)]
     head += [bch.encode(p.initial_address) for p in pages]
     head += [APT] * j

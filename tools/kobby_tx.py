@@ -197,31 +197,49 @@ def plan_page(args) -> tuple:
     return plan_jobs(args, [call_job(args, numbering)], numbering)
 
 
+def remote_job(address, number, what, function="add", home=None, zone=2, country=8, set_operator=0, ia=0,
+               set_pa=0, sm=0b11111, nl=0, once=False) -> Job:
+    """A remote-programming call (10.7), with its values checked."""
+    if what not in pnc.REMOTE_AIN:
+        raise ValueError(f"item must be one of {sorted(pnc.REMOTE_AIN)}")
+    if function not in pnc.REMOTE_F:
+        raise ValueError(f"function must be one of {sorted(pnc.REMOTE_F)}")
+    checks = (("address", address, 0x3FFFFF), ("ia", ia, 0x3FFFF), ("set_pa", set_pa, 63),
+              ("set_operator", set_operator, 7), ("sm", sm, 31), ("nl", nl, 5))
+    for name, value, top in checks:
+        if not 0 <= value <= top:
+            raise ValueError(f"{name}={value} out of range 0..{top}")
+    values = {}
+    if what in ("address", "paging_area", "operator"):
+        values.update(zone=zone, country=country, operator=set_operator)
+    if what == "address":
+        values["initial_address"] = ia
+    if what == "paging_area":
+        values["paging_area"] = set_pa
+    if what in ("home_ss", "away_ss"):
+        values.update(sm=sm, nl=nl)
+    call = pnc.remote_programming(address, number, what, function, home, **values)  # raises on bad values
+    return Job(call.label, lambda ch: pnc.remote_programming(address, number, what, function, home, **values),
+               f"remote {function} {what} {values}", not once)
+
+
+def latest_number_job(address, number, home=None, once=False) -> Job:
+    return Job(f"{address:06X} latest #{number}", lambda ch: pnc.retransmit_number(address, number, home),
+               f"latest number {number}", not once)
+
+
 def plan_remote(args) -> tuple:
     numbering = Numbering(args.number)
     number = numbering.next(args.address)
-    values = {}
-    if args.what in ("address", "paging_area", "operator"):
-        values.update(zone=args.zone, country=args.country, operator=args.set_operator)
-    if args.what == "address":
-        values["initial_address"] = args.ia
-    if args.what == "paging_area":
-        values["paging_area"] = args.set_pa
-    if args.what in ("home_ss", "away_ss"):
-        values.update(sm=args.sm, nl=args.nl)
-    call = pnc.remote_programming(args.address, number, args.what, args.function, getattr(args, "home", None), **values)
-    job = Job(call.label, lambda ch: pnc.remote_programming(args.address, number, args.what, args.function,
-                                                              getattr(args, "home", None), **values),
-              f"remote {args.function} {args.what} {values}", not args.once)
+    job = remote_job(args.address, number, args.what, args.function, getattr(args, "home", None), args.zone,
+                     args.country, args.set_operator, args.ia, args.set_pa, args.sm, args.nl, args.once)
     return plan_jobs(args, [job], numbering)
 
 
 def plan_latest_number(args) -> tuple:
     numbering = Numbering(args.number)
     number = args.number if args.number is not None else numbering.state.get(f"{args.address:06X}", 1)
-    job = Job(f"{args.address:06X} latest #{number}",
-              lambda ch: pnc.retransmit_number(args.address, number, getattr(args, "home", None)),
-              f"latest number {number}", not args.once)
+    job = latest_number_job(args.address, number, getattr(args, "home", None), args.once)
     return plan_jobs(args, [job], numbering)
 
 
@@ -383,11 +401,15 @@ def make_modulator(args):
     return modem.MultiModulator(offsets, args.sample_rate, args.if_offset, args.amplitude)
 
 
-def render(plan, args, sink, start_epoch, max_drain=100):
+def render(plan, args, sink, start_epoch, max_drain=100, clock=None, log=None):
     """Modulate a plan (any iterable of (network, jobs, label)) from start_epoch on.
 
     One pnc.Controller per channel keeps the message stream; when the plan ends with
-    calls still going out (long messages), idle subsequences follow until they are done."""
+    calls still going out (long messages), idle subsequences follow until they are done.
+    clock(epoch) gives the local time the SSI carries (default: the computer's);
+    log(text) receives the progress lines (default: print)."""
+    clock = clock or datetime.datetime.fromtimestamp
+    log = log or (lambda text: print(text, flush=True))
     mod = make_modulator(args)
     ctrls = {ch: pnc.Controller(P.Network(), ch) for ch in args.channels}
     sent = {ch: set() for ch in args.channels}
@@ -407,7 +429,7 @@ def render(plan, args, sink, start_epoch, max_drain=100):
     for net_now, jobs, label in steps():
         t = start_epoch + index * P.SUBSEQUENCE_SECONDS
         cycle, ssn, _ = P.subsequence_at(t)
-        local = datetime.datetime.fromtimestamp(t)
+        local = clock(t)
         bits = []
         for ch, ctrl in ctrls.items():
             ctrl.net = net_now
@@ -419,13 +441,13 @@ def render(plan, args, sink, start_epoch, max_drain=100):
                 ctrl.submit(call)
                 sent[ch].add(job.key)
             bits.append(ctrl.build_subsequence(cycle, ssn, local))
-        stamp = local.strftime("%H:%M:%S")
-        print(f"[{stamp}] cycle {cycle:2d} ssn {ssn}  op {net_now.operator} pa {net_now.paging_area:2d}  {label}",
-              flush=True)
+            sent[ch] &= {job.key for job in jobs}  # forget calls that left the plan
+        stamp = datetime.datetime.fromtimestamp(t).strftime("%H:%M:%S")
+        log(f"[{stamp}] cycle {cycle:2d} ssn {ssn}  op {net_now.operator} pa {net_now.paging_area:2d}  {label}")
         first = ctrls[args.channels[0]]
         for event in first.events[shown:]:
             if event.text.startswith("warning") or args.verbose:
-                print(f"           {event.text}", flush=True)
+                log(f"           {event.text}")
         shown = len(first.events)
         chunks = mod.modulate_chunks(bits[0]) if len(bits) == 1 else mod.modulate_chunks(bits)
         for chunk in chunks:
@@ -772,6 +794,12 @@ def main():
     args = ap.parse_args()
     if args.cmd == "remote" and (args.hackrf or args.out) and not args.confirm:
         ap.error("remote programming changes what the pager stores; add --confirm to transmit")
+    finish_args(ap, args)
+    args.func(args)
+
+
+def finish_args(ap, args):
+    """Checks and derived values shared by every command (and kobby_web.py)."""
     if getattr(args, "group", None) and getattr(args, "long", False):
         ap.error("choose --group or --long")
     try:
@@ -794,7 +822,6 @@ def main():
         ap.error("choose --hackrf or --out, not both")
     if sum(bool(getattr(args, k, False)) for k in ("numeric", "tone", "data")) > 1:
         ap.error("choose one of --numeric, --tone, --data")
-    args.func(args)
 
 
 if __name__ == "__main__":

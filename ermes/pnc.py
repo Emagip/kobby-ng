@@ -246,8 +246,7 @@ class Controller:
         eti = net.eti | int(external)
         first, second = P.system_information(net, cycle, ssn, batch)
         first = first & ~0b10 | eti << 1
-        ssit = (cycle * P.SUBSEQUENCES_PER_CYCLE + ssn) % 2 if net.ssi_mode == "time" else P.ssit_for(cycle, ssn, slot)
-        ssi = P.supplementary_information(net, ssit, local_time)
+        ssi = P.supplementary_information(net, P.ssit_at(net, cycle, ssn, slot), local_time)
         head = [P.PREAMBLE, P.SYNC_WORD, bch.encode(first), bch.encode(second), bch.encode(ssi)]
         head += [bch.encode(a) for a in addresses] + [P.APT] * j
 

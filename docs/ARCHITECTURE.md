@@ -13,6 +13,7 @@ ermes/          the ERMES air interface: a library, no I/O
   pnc.py          network controller: schedules calls into a message stream across batches
   modem.py        4-FSK modulator (1 or 16 channels), FM discriminator, IQ file formats
   rx.py           reference receiver: samples -> batches -> messages
+  traffic.py      background traffic: random pages to made-up receivers
 necpager/       NEC pager programming (PA3E6-1B "Kobby")
   cipher.py       NEC UCP file scrambling (.ROM maps, saved data files)
   rommap.py       parses NEC's ROM map into Field objects (bit layout, values, labels)
@@ -74,6 +75,8 @@ Pure functions and two dataclasses.
     codeword, then data.
   - `page_codewords(page)` is the usual entry point. It adds the AIF for a character set and the OPID for roaming
     receivers.
+- **SSI experiments:** `Network.ssi_types` (a custom SSIT rotation) and `Network.ssi_fields` (a fixed 14-bit field
+  for any SSIT). `ssit_at()` gives the SSIT of a batch slot.
 - **Stateless builder:** `build_batch()` / `build_subsequence(net, cycle, ssn, channel, pages, local_time)` place each
   page in its own batch and raise `MessageTooLong` if it doesn't fit. Kept as the simple reference; the controller
   produces identical bits for short pages (tested).
@@ -105,6 +108,21 @@ of a group call) plus the codewords of one addressed message. Builders:
 
 `events` records what was scheduled when (seconds since the controller started). `tools/kobby_tx.py -v` prints it.
 **Use one controller per channel**: channels have different batch orders, so their streams differ.
+
+### `ermes/traffic.py`
+`Traffic(rate, mix, exclude, urgent_share, seed).pages(seconds)` returns a Poisson-distributed number of random
+`Page`s: tone, numeric (phone numbers, codes) or short alphanumeric texts. It never uses initial address 0, the
+group-call address, or the initial address of an excluded receiver, so a pager on the list is never woken by it.
+
+### `tools/kobby_web.py`
+- **`Station`:** everything the console can change (network, clock offset, traffic, queued calls, log, history).
+  Its `plan()` generator feeds `kobby_tx.render()` one subsequence at a time. It reads the current settings under a
+  lock each time, which is how changes reach the air while it transmits.
+- **`render(clock=…, log=…)`:** gives the SSI a shifted clock and sends progress lines to the web log.
+- **The HTTP server:** `http.server` in a thread, with the JSON API over the `Station` methods. The page is a single
+  file, `tools/web/index.html`, with no external resources.
+- **Shared with `kobby_tx.py`:** `parse_request()`, `remote_job()` and `latest_number_job()`, so requests are checked
+  the same way in both tools.
 
 ### `ermes/modem.py`
 - **`Modulator(sample_rate, if_offset, amplitude)`:**
@@ -211,6 +229,7 @@ NEC_ROM=/path/to/ERM1BV3.ROM python3 -m unittest discover -s tests   # also chec
 |---|---|
 | `test_ermes.py` | BCH spec vectors and error correction, character sets, framing (lengths, APT counts, SI, SSI, channel shifts), timing, loopback through the modulator and receiver with noise and frequency offset, 16-channel output, phase continuity |
 | `test_pnc.py` | the controller: equivalence with the stateless builder, continuation across batches and subsequences, shared batches, long messages (alpha, numeric, data, the spec's link-counter example), group calls and their 12 s limit, roaming and ETI, character sets, remote programming, backlog handling |
+| `test_web.py` | the web console: API requests driven through the modem and the receiver (network and SSI changes, the shifted clock, remote programming, background traffic never waking your receivers), request validation, the HTTP guards and token, the traffic generator |
 | `test_necpager.py` | ROM-map parsing from a sample in NEC's format, field encoding, write-area checks, checksum, the cipher, and the serial protocol against `FakePager` (read, edit, write, verify, wrong model, pager off) |
 
 `tests/fake_hackrf_transfer.py` stands in for `hackrf_transfer` and counts late buffer refills. It was used to find
