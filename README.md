@@ -100,6 +100,7 @@ transmit to a file, or capture with an RTL-SDR, and look at the offset `tools/er
 | [docs/ERMES.md](docs/ERMES.md) | **the ERMES protocol explained**: radio, timing, batches, addressing, messages, every procedure, with a worked example |
 | [docs/TOOLS.md](docs/TOOLS.md) | every command and option |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | how the code works and how to extend it |
+| [docs/REMOTE_PROGRAMMING.md](docs/REMOTE_PROGRAMMING.md) | over-the-air programming: what each item does, how to test it |
 | [docs/PROGRAMMING_PORT.md](docs/PROGRAMMING_PORT.md) | NEC programming port: wiring an Arduino, the serial protocol |
 | [docs/NEC_PA3E6-1B_CODEPLUG.md](docs/NEC_PA3E6-1B_CODEPLUG.md) | the pager's memory map |
 | [docs/PA3E6-1B_SETTINGS.md](docs/PA3E6-1B_SETTINGS.md) | all 88 pager settings and their values |

@@ -292,7 +292,8 @@ Receivers that support it accept changes to their stored parameters by radio. Th
 | 0111 | the same outside the home network | SM (5) + ENL (3) |
 
 Function bits: `00` add (replace for 1000/0111), `01` remove, `10` restore defaults (all PAs, default SM/HNL/ENL, no
-extra addresses). This is a standard feature, separate from manufacturer-specific remote controls such as NEC's
+extra addresses). A guide with a test procedure: [REMOTE_PROGRAMMING.md](REMOTE_PROGRAMMING.md). This is a standard feature,
+separate from manufacturer-specific remote controls such as NEC's
 "receive inhibition" codes (see the [codeplug doc](NEC_PA3E6-1B_CODEPLUG.md)).
 
 ### 7.6 Miscellaneous

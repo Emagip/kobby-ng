@@ -64,6 +64,7 @@ class TestStation(unittest.TestCase):
         s = station("--traffic", "20")
         s.page({"address": f"0x{MINE:06X}", "text": "Bonjour"})
         s.remote({"address": MINE, "what": "home_ss", "sm": "0b10101", "nl": 2, "confirm": True})
+        s.remote({"address": MINE, "what": "address", "ia": "0x2AAAA", "function": "remove", "confirm": True})
         hours = (datetime.datetime(2005, 6, 30, 23) - datetime.datetime.fromtimestamp(START).replace(minute=0, second=0))
         s.set_network({"operator": 5, "pa": 7, "ssi_mode": "custom", "ssi_types": "0,3",
                        "ssi_fields": {"3": "0x1234"}, "clock_hours": round(hours.total_seconds() / 3600)})
@@ -89,7 +90,10 @@ class TestStation(unittest.TestCase):
         self.assertIn("Bonjour", [m.text for m in mine])
         remote = [m for m in mine if m.remote]
         self.assertTrue(remote)
-        self.assertEqual(remote[0].remote.get("sm"), 0b10101)
+        by_item = {m.remote["what"]: m.remote for m in remote}
+        self.assertEqual(by_item["home_ss"]["sm"], 0b10101)
+        self.assertEqual(by_item["address"]["initial_address"], 0x2AAAA)
+        self.assertEqual(by_item["address"]["function"], "remove")
 
     def test_background_traffic_leaves_mine_alone(self):
         others = [m for m in self.msgs if m.address != MINE]
@@ -101,7 +105,7 @@ class TestStation(unittest.TestCase):
         self.assertTrue(any(m.category == "alpha" and m.text for m in others))
 
     def test_history(self):
-        self.assertEqual([h["status"] for h in self.station.history], ["sent", "sent"])
+        self.assertEqual([h["status"] for h in self.station.history], ["sent", "sent", "sent"])
 
 
 class TestRequests(unittest.TestCase):

@@ -58,6 +58,11 @@
          background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
   .side h2 { display: flex; justify-content: space-between; align-items: center; }
   .hidden { display: none !important; }
+  .help p, .help li { max-width: 75ch; }
+  .help pre { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; overflow-x: auto; font-size: 12.5px; }
+  .help ol li, .help ul li { margin-bottom: 5px; }
+  .help code { font-size: 12.5px; }
+  #r-newaddr { font-size: 13px; }
   #tpl-text { min-height: 420px; font-size: 13px; line-height: 1.5; white-space: pre; overflow-wrap: normal; }
   .targets td input { width: 100%; min-width: 0; }
   .targets td input[type=checkbox] { width: auto; }
@@ -91,6 +96,7 @@
   <button data-tab="network">Network &amp; SSI</button>
   <button data-tab="traffic">Traffic</button>
   <button data-tab="templates">Message templates</button>
+  <button data-tab="help">Help</button>
 </nav>
 <main>
 <div>
@@ -143,11 +149,11 @@
   <!-- ======================= Remote programming ======================= -->
   <section class="tab" id="tab-remote">
     <div class="card">
-      <h2>Over-the-air programming (ETS 300 133-4 §10.7)</h2>
+      <h2>Over-the-air programming (ETS 300 133-4 §10.7) <a href="#help" class="help-link" data-anchor="help-ota" style="font-weight:400;font-size:13px">how does it work?</a></h2>
       <div class="warn">This changes what the receiver stores. Only some pagers support it, and on an NEC PA3E6-1B it
         writes the remote area, which the programmer can't restore. Untested on hardware.</div>
       <div class="grid">
-        <label>Address <input id="r-address" list="mine" placeholder="0x123456" autocomplete="off"></label>
+        <label>Pager's own address <input id="r-address" list="mine" placeholder="0x123456" autocomplete="off"></label>
         <label>Item <select id="r-what">
           <option value="address">extra initial address</option><option value="paging_area">paging area</option>
           <option value="operator">associated operator</option><option value="home_ss">home: subsequences + HNL</option>
@@ -156,7 +162,7 @@
           <option value="add">add / replace</option><option value="remove">remove</option>
           <option value="default">back to default</option></select></label>
         <label>Number <input id="r-number" placeholder="auto"></label>
-        <label data-for="address">Initial address (18 bits) <input id="r-ia" placeholder="0x2AAAA"></label>
+        <label data-for="address">Extra initial address (18 bits) <input id="r-ia" placeholder="0x2AAAA"></label>
         <label data-for="paging_area">Paging area 0-63 <input id="r-pa" type="number" min="0" max="63" value="0"></label>
         <label data-for="address paging_area operator">Operator 0-7 <input id="r-op" type="number" min="0" max="7" value="3"></label>
         <label data-for="address paging_area operator">Zone <input id="r-zone" type="number" min="0" max="7"></label>
@@ -167,6 +173,11 @@
         <label>Roaming: home Z,CC,OP <input id="r-home" placeholder="none"></label>
         <label>Repeats <input id="r-repeats" type="number" min="1" max="50"></label>
       </div>
+      <div class="row" data-for="address" id="r-newaddr-row">
+        <span id="r-newaddr" class="stat"></span>
+        <button class="small" id="r-pagenew">Page the new address</button>
+      </div>
+      <div class="warn hidden" id="r-notmine"></div>
       <div class="row">
         <label class="inline"><input type="checkbox" id="r-confirm"> I understand this changes the pager's memory</label>
       </div>
@@ -300,6 +311,107 @@
         <code>{{</code> and <code>}}</code> give literal braces.</p>
     </div>
   </section>
+
+  <!-- ======================= Help ======================= -->
+  <section class="tab help" id="tab-help">
+    <div class="card">
+      <h2>The console</h2>
+      <p>The console keeps an ERMES network on air, the way a real one ran: every batch of every subsequence, with
+        background pages to made-up receivers. Whatever you change applies from the next 12-second subsequence prepared,
+        so 8-20 seconds later on air. Without <code>--hackrf</code> it is a simulation: nothing is transmitted.</p>
+      <ul>
+        <li><b>Messages:</b> send a page, group call or long message. Every address you page joins "your receivers",
+          which background traffic never wakes.</li>
+        <li><b>Over-the-air programming:</b> change settings stored in a pager, by radio (below).</li>
+        <li><b>Network &amp; SSI:</b> what every batch says about the network: operator, paging area, the SSI types and
+          fields, and the date and hour pagers set their clocks to.</li>
+        <li><b>Traffic:</b> background pages, and random pages to your own receivers at a rate you choose.</li>
+        <li><b>Message templates:</b> what random pages say.</li>
+      </ul>
+    </div>
+
+    <div class="card" id="help-ota">
+      <h2>Over-the-air programming: what it does</h2>
+      <p>ERMES lets a network change some of the settings stored in a pager, by radio (ETS 300 133-4 §10.7). Pagers
+        don't have to support it. One that doesn't simply ignores the message, so nothing happens and nothing breaks.</p>
+      <div class="warn"><b>Send it to the pager's own address,</b> the one it already answers to (<code>ADDRESS1</code>
+        on an NEC pager). The values to store travel inside the message. Putting the new initial address, or the
+        address you want the pager to get, in the address field sends the message to nobody.</div>
+      <table>
+        <thead><tr><th>Item</th><th>Add</th><th>Remove</th><th>Back to default</th></tr></thead>
+        <tbody>
+          <tr><td><b>Extra initial address</b></td><td>the pager also answers to a new address</td><td>forgets that one</td><td>forgets every extra address</td></tr>
+          <tr><td><b>Paging area</b></td><td>accept pages in that paging area</td><td>stop accepting it</td><td>accept all 64</td></tr>
+          <tr><td><b>Associated operator</b></td><td>treat that network as home</td><td>stop</td><td>only its own network</td></tr>
+          <tr><td><b>Home: subsequences + HNL</b></td><td><i>replaces</i> which subsequences and minutes it wakes in</td><td>(ignored)</td><td>SM 11111, HNL 0</td></tr>
+          <tr><td><b>Away: subsequences + ENL</b></td><td><i>replaces</i> the same, outside its network</td><td>(ignored)</td><td>SM 11111, ENL 2</td></tr>
+        </tbody>
+      </table>
+      <p class="hint">The pager's basic address can never be erased by radio.</p>
+
+      <h2 style="margin-top:16px">The extra initial address</h2>
+      <p>A local address is 22 bits: an 18-bit <b>initial address</b> and a 4-bit <b>batch</b>, the batch the pager
+        wakes up in (A-P). The message carries only the 18-bit initial address. The pager keeps its own batch, because
+        every address of a pager is in the same batch. So:</p>
+      <pre class="mono">new address = (extra initial address &lt;&lt; 4) | the pager's batch
+
+pager 0x123456  =  initial address 0x12345, batch 6 (G)
+add initial address 0x2AAAA  -&gt;  the pager also answers to 0x2AAAA6</pre>
+      <p>The programming tab works this out as you type. Operators used this to give several pagers a common address,
+        so one page reaches them all: an information service, a team.</p>
+
+      <h2 style="margin-top:16px">How the message is built</h2>
+      <pre class="mono">header : address (22) | number (5) | EB | AII=1 | AIT=010 | AIN (4 bits: which item)
+data   : F (2 bits: 00 add, 01 remove, 10 default) | the values for that item</pre>
+      <p>It goes out like any page: the pager's initial address in its batch, then the message.
+        <code>tools/ermes_rx.py</code> decodes it from a capture and shows the item and values.</p>
+    </div>
+
+    <div class="card" id="help-ota-test">
+      <h2>How to test it on a real pager</h2>
+      <p>The extra initial address is the easiest test. The result is visible (a page arrives or not), and it can be
+        undone.</p>
+      <ol>
+        <li><b>Back up the pager:</b> <code>tools/kobby_prog.py read -o before.bin</code></li>
+        <li><b>Choose an extra initial address</b> (18 bits, e.g. <code>0x2AAAA</code>) and note the new address the
+          programming tab shows, e.g. <code>0x2AAAA6</code>.</li>
+        <li><b>Check the new address doesn't arrive yet:</b> page it from the Messages tab. Nothing should show.</li>
+        <li><b>Program:</b> Over-the-air programming tab, the pager's <i>own</i> address, item "extra initial
+          address", function "add", the initial address, tick the confirmation, send. The pager may beep, show
+          something, or nothing.</li>
+        <li><b>Page the new address again</b> (the "Page the new address" button). If it arrives, the pager supports
+          remote programming.</li>
+        <li><b>Read the pager again</b> to see where it stored it: <code>tools/kobby_prog.py read -o after.bin</code>,
+          then <code>cmp -l before.bin after.bin</code>.</li>
+        <li><b>Undo</b> with the same message and function "remove", then check that the new address no longer
+          arrives.</li>
+      </ol>
+      <div class="warn"><b>On an NEC PA3E6-1B (Kobby):</b>
+        <ul>
+          <li><b>What we know:</b> its "REMOTE" memory area held a second address block, identical to the INF address.
+            So the operator may have added that address by radio.</li>
+          <li><b>The risk:</b> the programmer can't write that area back.</li>
+          <li><b>So:</b> use a new initial address, not the INF one. Undo with "remove", not "back to default", which
+            removes every extra address. Read the pager before and after.</li>
+          <li><b>Battery saving:</b> the spec defaults are what Kobby programmed, so "back to default" on those items
+            changes nothing.</li>
+        </ul>
+      </div>
+      <p class="hint">The full guide is in docs/REMOTE_PROGRAMMING.md.</p>
+    </div>
+
+    <div class="card">
+      <h2>Words</h2>
+      <table><tbody>
+        <tr><td><b>Local address</b></td><td>a pager's 22-bit address: initial address (18 bits) + batch (4 bits)</td></tr>
+        <tr><td><b>Batch</b></td><td>one of 16 slots (A-P) in each 12-second subsequence; a pager only wakes in its own</td></tr>
+        <tr><td><b>Subsequence, cycle</b></td><td>12 seconds; one minute (5 subsequences, numbered 0-4)</td></tr>
+        <tr><td><b>SM, HNL, ENL</b></td><td>battery saving: which subsequences of a minute, and which minutes, a pager wakes in</td></tr>
+        <tr><td><b>Message number</b></td><td>1-31 per address; a pager shows a repeated number only once</td></tr>
+        <tr><td><b>SI, SSI</b></td><td>what every batch says: network identity and time (SI), and date, hour, zone (SSI)</td></tr>
+      </tbody></table>
+    </div>
+  </section>
 </div>
 
 <div class="side">
@@ -402,6 +514,47 @@ function whatChanged() {
     el.classList.toggle("hidden", !el.dataset.for.split(" ").includes(what)));
 }
 $("r-what").addEventListener("change", whatChanged); whatChanged();
+
+// the address the pager will also answer to, and a warning when the address isn't one of yours
+const BATCHES = "ABCDEFGHIJKLMNOP";
+function parseAddr(text) { const v = Number(text.trim()); return text.trim() && Number.isInteger(v) ? v : null; }
+function remoteHints() {
+  const addr = parseAddr($("r-address").value), ia = parseAddr($("r-ia").value);
+  const what = $("r-what").value;
+  let text = "";
+  $("r-pagenew").classList.add("hidden");
+  if (what === "address") {
+    if (addr === null || addr < 0 || addr > 0x3FFFFF) text = "Enter the pager's own address to see the new one.";
+    else if (ia === null || ia < 0 || ia > 0x3FFFF) text = "Extra initial address: 18 bits, 0x0 to 0x3FFFF.";
+    else {
+      const batch = addr & 0xF, fresh = (ia << 4) | batch;
+      const hex = "0x" + fresh.toString(16).toUpperCase().padStart(6, "0");
+      text = `With "add", the pager will also answer to ${hex} (initial address 0x${ia.toString(16).toUpperCase()} + its batch ${BATCHES[batch]}).`;
+      $("r-pagenew").dataset.addr = hex;
+      $("r-pagenew").classList.remove("hidden");
+    }
+  }
+  $("r-newaddr").textContent = text;
+  const mine = status ? status.mine.map((a) => parseInt(a, 16)) : [];
+  const warn = $("r-notmine");
+  if (addr !== null && status && !mine.includes(addr)) {
+    warn.textContent = `0x${addr.toString(16).toUpperCase().padStart(6, "0")} is not one of your receivers. ` +
+      "The message goes to the pager at this address: put your pager's own address here, not the new one.";
+    warn.classList.remove("hidden");
+  } else warn.classList.add("hidden");
+}
+["r-address", "r-ia"].forEach((id) => $(id).addEventListener("input", remoteHints));
+$("r-what").addEventListener("change", remoteHints);
+$("r-pagenew").addEventListener("click", () => {
+  $("m-address").value = $("r-pagenew").dataset.addr;
+  if (!$("m-text").value) $("m-text").value = "Nouvelle adresse OK";
+  history.replaceState(null, "", location.search + "#messages"); showTab("messages");
+});
+document.querySelectorAll(".help-link").forEach((a) => a.addEventListener("click", (e) => {
+  e.preventDefault();
+  history.replaceState(null, "", location.search + "#help"); showTab("help");
+  if (a.dataset.anchor) $(a.dataset.anchor).scrollIntoView({ behavior: "smooth" });
+}));
 
 $("r-send").addEventListener("click", async () => {
   let sm = 0;
@@ -589,6 +742,7 @@ async function poll() {
     if (!$("r-zone").value) $("r-zone").value = status.network.zone;
     if (!$("r-country").value) $("r-country").value = status.network.country;
     $("mine").replaceChildren(...status.mine.map((a) => new Option("0x" + a)));
+    remoteHints();
     $("numbers").replaceChildren(...Object.entries(status.numbers).filter(([a]) => status.mine.includes(a))
       .map(([a, n]) => { const tr = document.createElement("tr"); tr.innerHTML = `<td class="mono">0x${a}</td><td>#${n}</td>`; return tr; }));
   } catch (e) { $("mode").textContent = "OFFLINE"; $("mode").className = "badge"; }

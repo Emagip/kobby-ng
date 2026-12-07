@@ -108,6 +108,8 @@ tools/kobby_tx.py remote home_ss     --address A --sm 0b11111 --nl 0 --confirm -
 ```
 - **Items:** `address`, `paging_area` (`--set-pa`), `operator`, `home_ss` / `away_ss` (`--sm`, `--nl`).
 - **Functions:** `--function add|remove|default`.
+- **Send it to the pager's own address.** What each item does, how the message is built, and a step-by-step test:
+  [REMOTE_PROGRAMMING.md](REMOTE_PROGRAMMING.md).
 - **Only some receivers support this**, and it changes what they store. On the NEC PA3E6-1B it would touch the
   remote-programming area (0x2C-0x37), which `kobby_prog.py` cannot write back. Untested on hardware.
 
@@ -128,7 +130,8 @@ tools/kobby_web.py --random 0x123456:6 --hackrf    # and page 0x123456 at random
 | Tab | |
 |---|---|
 | **Messages** | pages of every category, group calls, long messages, roaming, character sets, urgent/alert, number; buttons for the NEC preformed-message codes `--01` … `--10`; a list of what was sent and its status |
-| **Over-the-air programming** | remote programming (§10.7), behind a confirmation box; latest message number (§10.6) |
+| **Over-the-air programming** | remote programming (§10.7), behind a confirmation box. It shows the address an "extra initial address" gives the pager, with a button to page it, and warns when the address isn't one of your receivers. Also the latest message number (§10.6) |
+| **Help** | how the console works, and a guide to over-the-air programming with a test procedure |
 | **Network & SSI** | zone, country, operator, paging area, FSI, ETI, BAI; which SSI types are sent (spec, time, or a custom rotation); a fixed 14-bit field for any SSIT 0-15; the I1 version; the date and hour given to pagers |
 | **Traffic** | background pages per minute (0-120), the mix of tone/numeric/alphanumeric, the urgent share, the receivers to leave alone; **random pages to your receivers**: per receiver a rate (pages per hour), a mix and an urgent share, switched on or off |
 | **Message templates** | edit what random pages say, check and preview the result, use it now or save it; load the defaults; the list of placeholders |

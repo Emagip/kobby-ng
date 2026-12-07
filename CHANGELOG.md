@@ -17,6 +17,10 @@
   - Placeholders: phone numbers, times, dates, names, numbers, digits, choices.
   - Edit, check, preview and save them in the "Message templates" tab; saved to `~/.config/kobby-ng/templates.txt`
     or `--templates FILE`.
+- **Help:** a Help tab in the console, and [docs/REMOTE_PROGRAMMING.md](docs/REMOTE_PROGRAMMING.md): what each
+  over-the-air programming item does, how the message is built, and how to test it. The programming tab shows the
+  address an extra initial address gives the pager, with a button to page it, and warns when the target isn't one of
+  your receivers.
 - `protocol.Network`: `ssi_types` (custom SSIT rotation) and `ssi_fields` (fixed fields); `ssit_at()`.
 - `kobby_tx.py`:
   - `render()` takes a clock and a log function;
