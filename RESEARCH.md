@@ -52,7 +52,7 @@ Details that mattered:
 - **Message numbers:** the pager drops a repeated number, so repeating a page every 12 s is safe for short messages.
   For long messages it is not: the repeats overflow its memory.
 - **Preformed messages:** off as delivered. Once turned on, a page whose text is the shift code plus a two-digit
-  number calls up a stored text: `--01` shows preformed message 1 (`-1` or `--1` doesn't). With the "edit by user"
+  number calls up a stored text: `--01` shows preformed message 1. With the "edit by user"
   options, the user can also replace a preformed message or the power-on message with a received message, from the
   pager's own menu.
 - **Lead-in:** a pager off-network for years scans before it locks. Sending network-only batches for 24 s before the
