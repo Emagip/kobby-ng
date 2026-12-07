@@ -568,8 +568,9 @@ def parse_args(argv=None):
     g.add_argument("--templates", metavar="FILE",
                    help="message templates file, read at start (the defaults if it doesn't exist yet) and written "
                         "when you save from the console (default ~/.config/kobby-ng/templates.txt)")
-    g.add_argument("--repeats", type=int, default=2,
-                   help="send each page in this many subsequences, 1-50 (default 2; the pager shows it once). "
+    g.add_argument("--repeats", type=int, default=1,
+                   help="send each page in this many subsequences, 1-50 (default 1; copies carry the same number, "
+                        "so the pager shows it once: raise it if pages get lost). "
                         "Changeable in the console")
     g.add_argument("--duration", type=float, help="stop after this many seconds (needed with --out)")
     args = ap.parse_args(argv)

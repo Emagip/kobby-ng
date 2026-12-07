@@ -755,8 +755,8 @@ def main():
     add_radio(p)
     p.add_argument("--listen", type=int, help="also take pages on this TCP port (127.0.0.1)")
     p.add_argument("--no-stdin", action="store_true")
-    p.add_argument("--repeats", type=int, default=2, help="send each page in this many subsequences (default 2; "
-                   "the pager ignores the repeat, same number)")
+    p.add_argument("--repeats", type=int, default=1, help="send each page in this many subsequences (default 1; "
+                   "copies carry the same number, so the pager shows the page once; raise it if pages get lost)")
     p.add_argument("--lead", type=float, default=24, help="seconds of network-only signal before taking pages")
     p.add_argument("--duration", type=float, help="stop after this many seconds (needed with --out)")
     p.set_defaults(func=cmd_serve)

@@ -15,6 +15,8 @@
   many per hour, numbered like your own pages.
 - **Repeats** can be changed while the console runs (Messages tab, `POST /api/repeats`): the default for pages,
   programming and random pages. The Traffic tab shows the share each mix weight gives.
+- `--repeats` now defaults to 1 (was 2) in `kobby_web.py` and `kobby_tx.py serve`: one copy proved reliable with
+  the Kobby. Raise it if pages get lost.
 - **Message templates:** what random pages say, in `ermes/templates.txt`.
   - Placeholders: phone numbers, times, dates, names, numbers, digits, choices.
   - Edit, check, preview and save them in the "Message templates" tab; saved to `~/.config/kobby-ng/templates.txt`

@@ -96,8 +96,8 @@ echo '{"address": "0x123456", "group": ["0x0ABCD6"], "text": "to both"}' | nc 12
 - **Request fields:** a line is `ADDRESS text` or a JSON object with `address`, `text`, `category`, `urgent`, `alert`,
   `group`, `long`, `home`, `charset`, `number`, `no_number`, `part_chars`, `lsb_chars`.
 - **Replies:** each request is answered with `queued 123456 #4`, or an error.
-- **Repeats:** `--repeats` (default 2) sends each page in that many subsequences, with the same number, so the pager
-  shows it once.
+- **Repeats:** `--repeats` (default 1) sends each page in that many subsequences, with the same number, so the pager
+  shows it once. Raise it if pages get lost.
 - **Listening:** the TCP port listens on 127.0.0.1 only.
 
 ### `remote`
@@ -145,7 +145,7 @@ A transmitter log runs alongside every tab. Changes apply from the next subseque
 | `--traffic` | 6 | background pages per minute; 0 for none |
 | `--random ADDRESS[:RATE]` | rate 6 | send random pages to this receiver, RATE per hour (up to 600), as if people were paging it. Repeat for several receivers. They are numbered like your own pages, so the pager files each as a new message. Default mix: 1 numeric to 3 alphanumeric |
 | `--templates FILE` | `~/.config/kobby-ng/templates.txt` | the message templates: read at start (the defaults in `ermes/templates.txt` while the file doesn't exist), written when you save from the console |
-| `--repeats` | 2 | subsequences each request is sent in, 1-50; changeable in the Messages tab or with `POST /api/repeats`. 1 is enough when the pager receives well |
+| `--repeats` | 1 | subsequences each request is sent in, 1-50; changeable in the Messages tab or with `POST /api/repeats`. Raise it to 2 or 3 if pages get lost |
 | `--port`, `--host` | 8073, 127.0.0.1 | where it listens |
 | `--token` | | require a token. Listening on anything but loopback always does; one is generated and printed if not given |
 | `--open` | | open the page in a browser |
