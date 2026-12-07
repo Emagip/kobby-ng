@@ -51,7 +51,7 @@ import kobby_tx as TX  # noqa: E402
 from ermes import pnc, protocol as P, traffic as T  # noqa: E402
 
 PAGE = os.path.join(HERE, "web", "index.html")
-USER_TEMPLATES = os.path.expanduser("~/.config/kobby-ng/templates.txt")
+USER_TEMPLATES = TX.USER_TEMPLATES
 SSIT_NAMES = {0: "zone / hour / day", 1: "weekday / month / year", 2: "I1 version"}
 
 
@@ -74,17 +74,6 @@ def home_of(value):
         raise ValueError("home: ZONE,COUNTRY,OPERATOR")
     P.opid(*parts)
     return tuple(parts)
-
-
-def random_target(text: str) -> T.Target:
-    """ADDRESS[:RATE] for --random, RATE in pages per hour."""
-    address, _, rate = text.partition(":")
-    target = T.Target(TX.int_auto(address), float(rate) if rate else 6.0)
-    try:
-        target.validate()
-    except ValueError as e:
-        raise argparse.ArgumentTypeError(str(e))
-    return target
 
 
 def target_of(data: dict) -> T.Target:
@@ -422,11 +411,8 @@ class Station:
                     item[2]["status"] = "on air"
                     self.active.append(item)
                 jobs = [job for job, _, _ in self.active]
-                background = []
-                for page in self.traffic.pages(now=self.local_time(when)):
-                    self.background += 1
-                    background.append(TX.Job(f"bg{self.background} {page.address:06X}",
-                                             lambda ch, page=page: pnc.individual(page), page.text, False))
+                background = TX.background_jobs(self.traffic, self.background + 1, self.local_time(when))
+                self.background += len(background)
                 label = ", ".join(j.key for j in jobs) or "idle"
                 if background:
                     label += f"  + {len(background)} background"
@@ -559,20 +545,12 @@ def parse_args(argv=None):
                    help="address to listen on (default 127.0.0.1; anything else needs the printed token)")
     g.add_argument("--token", help="require this token (X-Kobby-Token header or ?token=)")
     g.add_argument("--open", action="store_true", help="open the console in a web browser")
-    g.add_argument("--mine", type=TX.address_list, default=[],
-                   help="your receivers, comma separated: background traffic never wakes them")
-    g.add_argument("--traffic", type=float, default=6,
-                   help="background pages per minute (default 6, 0 for none, up to 120)")
-    g.add_argument("--random", type=random_target, action="append", metavar="ADDRESS[:RATE]",
-                   help="send random pages to this receiver, RATE per hour (default 6); repeat for several")
-    g.add_argument("--templates", metavar="FILE",
-                   help="message templates file, read at start (the defaults if it doesn't exist yet) and written "
-                        "when you save from the console (default ~/.config/kobby-ng/templates.txt)")
     g.add_argument("--repeats", type=int, default=1,
                    help="send each page in this many subsequences, 1-50 (default 1; copies carry the same number, "
                         "so the pager shows it once: raise it if pages get lost). "
                         "Changeable in the console")
     g.add_argument("--duration", type=float, help="stop after this many seconds (needed with --out)")
+    TX.add_traffic(ap, traffic=6, saved=True)
     args = ap.parse_args(argv)
     TX.finish_args(ap, args)
     if args.out and not args.duration:

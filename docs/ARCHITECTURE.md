@@ -119,7 +119,10 @@ of a group call) plus the codewords of one addressed message. Builders:
   group-call address, or the initial address of an excluded receiver, so a pager on the list is never woken by it.
 - **`Target(address, rate, mix, urgent_share, enabled)`:** random pages to one receiver, at `rate` per hour.
   `due(rng)` says how many to send in a subsequence and `message()` what they say. The caller numbers them like any
-  other page: the console passes them to `Station.page()`.
+  other page: the console passes them to `Station.page()`, `serve` to `Requests.add()`.
+- **Shared by `serve` and the console** (`tools/kobby_tx.py`): `add_traffic()` (the `--traffic`, `--random`,
+  `--mine` and `--templates` options), `random_target()`, `load_templates()`, and `background_jobs()`, which turns
+  one subsequence of background pages into jobs sent once. `Requests.plan()` adds them to `serve`'s plan.
 
 ### `tools/kobby_web.py`
 - **`Station`:** everything the console can change (network, clock offset, traffic, queued calls, log, history).
@@ -237,6 +240,7 @@ NEC_ROM=/path/to/ERM1BV3.ROM python3 -m unittest discover -s tests   # also chec
 | `test_ermes.py` | BCH spec vectors and error correction, character sets, framing (lengths, APT counts, SI, SSI, channel shifts), timing, loopback through the modulator and receiver with noise and frequency offset, 16-channel output, phase continuity |
 | `test_pnc.py` | the controller: equivalence with the stateless builder, continuation across batches and subsequences, shared batches, long messages (alpha, numeric, data, the spec's link-counter example), group calls and their 12 s limit, roaming and ETI, character sets, remote programming, backlog handling |
 | `test_web.py` | the web console: API requests driven through the modem and the receiver (network and SSI changes, the shifted clock, remote programming, background traffic never waking your receivers, random pages arriving with fresh numbers), request validation, the HTTP guards and token, the traffic generator, the templates (placeholders, checks, preview, saving) |
+| `test_serve.py` | `kobby_tx.py serve` with simulated traffic, through the modem and the receiver: random pages arriving with fresh numbers, a typed page, background pages never waking your receivers; quiet by default; option checks |
 | `test_necpager.py` | ROM-map parsing from a sample in NEC's format, field encoding, write-area checks, checksum, the cipher, and the serial protocol against `FakePager` (read, edit, write, verify, wrong model, pager off) |
 
 `tests/fake_hackrf_transfer.py` stands in for `hackrf_transfer` and counts late buffer refills. It was used to find

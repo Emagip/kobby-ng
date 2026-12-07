@@ -30,7 +30,7 @@ Without `--hackrf` or `--out`, every command is a **dry run** that prints what i
 | `info --address A` | how the address is paged: initial address, batch, slot and timing on each channel, the minutes every battery-saving setting watches, how much text fits in one batch |
 | `page --address A --text T` | send one call. After `--lead` seconds of network-only signal, the call is sent every subsequence (12 s) until `--duration` ends. A message longer than one batch is sent once (`--repeat` overrides) |
 | `sweep --address A --operators 0-7 [--pas 0-63]` | try network codes one after another; each page's text names the code it used (`OP3 PA0`) |
-| `serve` | transmit continuously and take pages from stdin and/or a TCP port while on air |
+| `serve` | transmit continuously and take pages from stdin and/or a TCP port while on air; optionally background traffic (`--traffic`) and random pages to your receivers (`--random`) |
 | `remote ITEM --address A …` | over-the-air programming (ETS 300 133-4 §10.7); needs `--confirm` |
 | `latest-number --address A` | send the receiver its latest message number |
 
@@ -99,6 +99,24 @@ echo '{"address": "0x123456", "group": ["0x0ABCD6"], "text": "to both"}' | nc 12
 - **Repeats:** `--repeats` (default 1) sends each page in that many subsequences, with the same number, so the pager
   shows it once. Raise it if pages get lost.
 - **Listening:** the TCP port listens on 127.0.0.1 only.
+
+**Simulated traffic.** `serve` can also do what the web console's Traffic tab does, without a browser:
+
+```sh
+tools/kobby_tx.py serve --traffic 6 --hackrf                          # a busy network: 6 background pages a minute
+tools/kobby_tx.py serve --random 0x123456:10 --hackrf                 # random pages to your pager, ~10 an hour
+tools/kobby_tx.py serve --traffic 6 --random 0x123456 --random 0x0ABCD6:2 --mine 0x2468AC --listen 2147 --hackrf
+```
+
+| Option | Default | |
+|---|---|---|
+| `--traffic PER_MINUTE` | 0 | background pages to made-up receivers (up to 120 a minute), so the channel looks like a busy network. Off by default in `serve` |
+| `--random ADDRESS[:RATE]` | rate 6 | send random pages to this receiver, RATE per hour (up to 600), as if people were paging it. Repeat for several receivers. They are numbered like your own pages, so the pager files each one as a new message, and they are printed as they are queued (`random page: queued 123456 #4: Rappelle-moi au 06 12 34 56 78`). Mix: 1 numeric to 3 alphanumeric |
+| `--mine A,B` | | your receivers: background pages never use one of their initial addresses, so they are never woken by them. The `--random` receivers and every address you page are added on their own |
+| `--templates FILE` | `~/.config/kobby-ng/templates.txt` | what random pages say: the file the web console saves, or the defaults in `ermes/templates.txt` while it doesn't exist. See [message templates](#message-templates) |
+
+Background pages are sent once each, and random pages use `--repeats`. The rates and mixes are fixed for the run;
+to change them while on air, use the web console.
 
 ### `remote`
 ```sh

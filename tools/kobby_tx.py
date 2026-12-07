@@ -19,6 +19,8 @@ Examples:
     tools/kobby_tx.py page --address 0x123456 --group 0x0ABCD6 --text "to both" --hackrf
     tools/kobby_tx.py page --address 0x123456 --long --text "..." --hackrf
     tools/kobby_tx.py serve --listen 2147 --hackrf        # then: echo "0x123456 hi" | nc 127.0.0.1 2147
+    # the same with a busy network around it, and random pages to your pager 10 times an hour
+    tools/kobby_tx.py serve --traffic 6 --random 0x123456:10 --hackrf
 
     # IQ file for PortaPack Mayhem's Replay app (.C16 + .TXT)
     tools/kobby_tx.py page --address 0x123456 --operator 3 --text "Hi" --out kobby.C16 --sample-rate 500e3
@@ -34,6 +36,7 @@ import json
 import math
 import os
 import queue
+import random
 import shutil
 import subprocess
 import sys
@@ -44,9 +47,11 @@ from dataclasses import dataclass
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, ROOT)
 
-from ermes import modem, pnc, protocol as P  # noqa: E402
+from ermes import modem, pnc, protocol as P, traffic as T  # noqa: E402
 
 STATE_FILE = os.environ.get("KOBBY_STATE", os.path.join(ROOT, ".kobby_state.json"))
+# the templates the web console saves; the defaults (ermes/templates.txt) are used until it exists
+USER_TEMPLATES = os.path.expanduser("~/.config/kobby-ng/templates.txt")
 
 
 # --- helpers --------------------------------------------------------------------------
@@ -149,6 +154,7 @@ class Job:
     build: object
     text: str = ""
     repeat: bool = True  # submit again each subsequence once the previous copy is out
+    addresses: tuple = ()  # the receivers it pages
 
 
 def call_job(args, numbering, text=None, address=None) -> Job:
@@ -161,11 +167,12 @@ def call_job(args, numbering, text=None, address=None) -> Job:
         members += [(a, numbering.next(a), page.home) for a in args.group]
         ctap = numbering.next_ctap()
         key = f"group {'+'.join(f'{m[0]:06X}' for m in members)} CTAP {ctap}"
-        return Job(key, lambda ch: pnc.group_call(members, page, ctap, ch), text, not args.once)
+        return Job(key, lambda ch: pnc.group_call(members, page, ctap, ch), text, not args.once,
+                   tuple(m[0] for m in members))
     if getattr(args, "long", False):
         # sent once unless --repeat: a repeated long message only fills the pager's memory
         return Job(f"{address:06X} #{page.number} long", lambda ch: pnc.long_message(page, args.part_chars),
-                   text, getattr(args, "repeat", False) and not args.once)
+                   text, getattr(args, "repeat", False) and not args.once, (address,))
     once = args.once
     if not once and not getattr(args, "repeat", False):
         # Repeating gives a short page several chances, but a message longer than one
@@ -174,7 +181,7 @@ def call_job(args, numbering, text=None, address=None) -> Job:
         if len(P.page_codewords(page)) > room:
             once = True
             print(f"note: {len(text)} characters is more than one batch holds; sending it once (--repeat to override)")
-    return Job(f"{address:06X} #{page.number}", lambda ch: pnc.individual(page), text, not once)
+    return Job(f"{address:06X} #{page.number}", lambda ch: pnc.individual(page), text, not once, (address,))
 
 
 def subsequences(seconds: float) -> int:
@@ -530,14 +537,48 @@ def parse_request(line: str, args, numbering) -> Job:
     return call_job(req, numbering, text=text, address=address)
 
 
+def load_templates(path: str = None) -> T.Templates:
+    """The message templates in path (default: the ones the web console saves), or the defaults if it doesn't exist."""
+    path = path or USER_TEMPLATES
+    return T.Templates.load(path if os.path.isfile(path) else T.DEFAULT_TEMPLATES)
+
+
+def random_target(text: str) -> T.Target:
+    """ADDRESS[:RATE] for --random, RATE in pages per hour."""
+    address, _, rate = text.partition(":")
+    try:
+        target = T.Target(int_auto(address), float(rate) if rate else 6.0)
+        target.validate()
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e))
+    return target
+
+
+def background_jobs(traffic: T.Traffic, first: int, now=None) -> list:
+    """One subsequence of background pages as Jobs, each sent once; first numbers their keys."""
+    return [Job(f"bg{first + i} {page.address:06X}", lambda ch, page=page: pnc.individual(page), page.text, False,
+                (page.address,))
+            for i, page in enumerate(traffic.pages(now=now))]
+
+
 class Requests:
-    """Pages arriving on stdin and/or a TCP port, parsed into Jobs."""
+    """Pages arriving on stdin and/or a TCP port, parsed into Jobs; with --traffic and --random, simulated traffic
+    around them."""
 
     def __init__(self, args):
         self.args = args
         self.queue = queue.Queue()
         self.lock = threading.Lock()
         self.numbering = Numbering()
+        self.targets = list(getattr(args, "random", None) or [])
+        self.mine = set(getattr(args, "mine", None) or []) | {t.address for t in self.targets}
+        rate = getattr(args, "traffic", 0) or 0
+        self.templates = load_templates(getattr(args, "templates", None)) if rate or self.targets else None
+        self.traffic = T.Traffic(rate=rate, exclude=set(self.mine), templates=self.templates or T.Templates())
+        self.traffic.validate()
+        self.rng = random.Random()
+        self.background = 0
+        self.log = lambda text: print(text, flush=True)
 
     def add(self, line: str) -> str:
         if not line.strip() or line.lstrip().startswith("#"):
@@ -546,10 +587,39 @@ class Requests:
             with self.lock:
                 job = parse_request(line, self.args, self.numbering)
                 self.numbering.commit()
+                self.mine.update(job.addresses)
+                self.traffic.exclude.update(job.addresses)  # background pages never wake a paged receiver
         except Exception as e:  # noqa: BLE001  (a bad request must not stop the server)
             return f"error: {e!r}" if not isinstance(e, ValueError) else f"error: {e}"
         self.queue.put(job)
         return f"queued {job.key}"
+
+    def random_pages(self, now=None):
+        """Queue this subsequence's random pages to the --random receivers, numbered like any other page."""
+        for target in self.targets:
+            for _ in range(target.due(self.rng)):
+                try:
+                    category, text, urgent = target.message(self.rng, self.templates, now)
+                except ValueError as e:  # a template problem must not stop the transmitter
+                    self.log(f"           random page to {target.address:06X} failed: {e}")
+                    continue
+                reply = self.add(json.dumps({"address": target.address, "text": text, "category": category,
+                                             "urgent": urgent}))
+                self.log(f"           random page: {reply}" + (f": {text}" if text else ""))
+
+    def background_jobs(self, now=None) -> list:
+        with self.lock:
+            jobs = background_jobs(self.traffic, self.background + 1, now) if self.traffic.rate else []
+            self.background += len(jobs)
+        return jobs
+
+    def describe(self) -> str:
+        parts = []
+        if self.traffic.rate:
+            parts.append(f"background traffic {self.traffic.rate:g} pages/min")
+        if self.targets:
+            parts.append("random pages to " + ", ".join(f"{t.address:06X} ({t.rate:g}/h)" for t in self.targets))
+        return "; ".join(parts)
 
     def read_stdin(self):
         for line in sys.stdin:
@@ -575,16 +645,20 @@ class Requests:
     def plan(self):
         net = network_from(self.args)
         for _ in range(subsequences(self.args.lead) if self.args.lead > 0 else 0):
-            yield net, [], "idle"
+            background = self.background_jobs()
+            yield net, background, "idle" + (f"  + {len(background)} background" if background else "")
         active = []  # [job, subsequences left]
         limit = subsequences(self.args.duration) if self.args.duration else None
         count = 0
         while limit is None or count < limit:
             count += 1
+            self.random_pages(datetime.datetime.now())
             while not self.queue.empty():
                 active.append([self.queue.get(), max(1, self.args.repeats)])
             jobs = [j for j, _ in active]
-            yield net, jobs, ", ".join(j.key for j in jobs) or "idle"
+            background = self.background_jobs(datetime.datetime.now())
+            label = ", ".join(j.key for j in jobs) or "idle"
+            yield net, jobs + background, label + (f"  + {len(background)} background" if background else "")
             for item in active:
                 item[1] -= 1
             active = [item for item in active if item[1] > 0]
@@ -595,7 +669,12 @@ def cmd_serve(args):
         raise SystemExit("serve needs --hackrf (or --out FILE with --duration, for testing)")
     if args.out and not args.duration:
         raise SystemExit("with --out, give --duration")
-    requests = Requests(args)
+    try:
+        requests = Requests(args)
+    except (OSError, ValueError) as e:  # --traffic out of range, a bad templates file
+        raise SystemExit(f"serve: {e}")
+    if requests.describe():
+        print(requests.describe())
     if args.listen:
         requests.listen(args.listen)
     if not args.no_stdin:
@@ -721,7 +800,25 @@ def add_radio(p):
     g.add_argument("--amplitude", type=float, default=0.9, help="digital amplitude 0-1")
 
 
-def main():
+def add_traffic(p, traffic=0, saved=False):
+    """Simulated traffic options, shared by serve and kobby_web.py. saved: the console also writes --templates."""
+    g = p.add_argument_group("simulated traffic")
+    g.add_argument("--traffic", type=float, default=traffic, metavar="PER_MINUTE",
+                   help=f"background pages to made-up receivers, per minute (default {traffic:g}, up to "
+                        f"{T.Traffic.MAX_RATE:g}), so the channel looks like a busy network")
+    g.add_argument("--random", type=random_target, action="append", metavar="ADDRESS[:RATE]",
+                   help="send random pages to this receiver, RATE per hour (default 6, up to "
+                        f"{T.Target.MAX_RATE:g}), as if people were paging it; repeat for several receivers")
+    g.add_argument("--mine", type=address_list, default=[], metavar="ADDRESSES",
+                   help="your receivers, comma separated: background pages never wake them (the --random "
+                        "receivers and every address you page are added)")
+    g.add_argument("--templates", metavar="FILE",
+                   help="what random pages say (default ~/.config/kobby-ng/templates.txt, which the web console "
+                        "saves, else ermes/templates.txt)" + (
+                            "; read at start, written when you save from the console" if saved else ""))
+
+
+def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -759,6 +856,7 @@ def main():
                    "copies carry the same number, so the pager shows the page once; raise it if pages get lost)")
     p.add_argument("--lead", type=float, default=24, help="seconds of network-only signal before taking pages")
     p.add_argument("--duration", type=float, help="stop after this many seconds (needed with --out)")
+    add_traffic(p, traffic=0)
     p.set_defaults(func=cmd_serve)
 
     p = sub.add_parser("remote", help="over-the-air programming of receiver parameters (ETS 300 133-4 10.7)")
@@ -790,7 +888,11 @@ def main():
     p.add_argument("--duration", type=float, default=36)
     p.add_argument("--lead", type=float, default=24)
     p.set_defaults(func=lambda a: run(plan_latest_number(a), a))
+    return ap
 
+
+def main():
+    ap = parser()
     args = ap.parse_args()
     if args.cmd == "remote" and (args.hackrf or args.out) and not args.confirm:
         ap.error("remote programming changes what the pager stores; add --confirm to transmit")
