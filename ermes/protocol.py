@@ -69,8 +69,19 @@ GROUP_INITIAL_ADDRESS = (1 << 18) - 1  # eighteen ones: CTA = this + 4-bit point
 REMOTE_AIN = {"address": 0b0001, "paging_area": 0b0010, "operator": 0b0100, "home_ss": 0b1000, "away_ss": 0b0111}
 REMOTE_F = {"add": 0b00, "remove": 0b01, "default": 0b10}
 
-# I1 version advertised in SSIT 0010 (main, sub).
+# I1 version of the 1997 edition, for SSIT 0010 (main, sub). Sent only when the network is given a version.
 IVR1 = (2, 1)
+
+# Editions of ETS 300 133-4: 1 (July 1992) and 2 (November 1997, I1 version 02.01). An edition 1 network is the
+# default: older receivers (the NEC PA3E6-1A was tested on air) were built to it. What only edition 2 has:
+#   - the long-message first part AIT 000, and AIT 110 / 101 with a character set (-4 Table 10 p.20);
+#     edition 1 sends AIT 001 in every part with the same AIF (-4 ed.1 6.5.1.2.1 p.18);
+#   - the 11-bit character set AIF of AIT 100 AIN 0010 (Fig.13 p.22); edition 1 has 5 bits there and no set
+#     defined (ed.1 6.5.1.2.3 p.19). A NEC PA3E6-1A froze on the 11-bit form;
+#   - message number 00000 on an individual call, "when the message numbering is deactivated" (Table 8
+#     p.19); edition 1 keeps 00000 for group calls (ed.1 6.5.1 p.17);
+#   - the SSIT cycle with type 0010, the network's I1 version (5.3.2.1 p.16).
+EDITION_2_HINT = "an edition 2 feature (ETS 300 133-4, 1997): give the network a version (--network-version 2.1)"
 
 
 class MessageTooLong(ValueError):
@@ -111,11 +122,12 @@ class Network:
     fsi: int = 30  # frequency subset indicator; 30 = single-channel network, every FSN
     eti: int = 0  # external traffic indicator
     bai: int = 0  # border area indicator
-    ivr1: tuple = IVR1
-    # 'spec': SSIT steps through all 13 values batch by batch (5.3.2.1).
-    # 'time': only zone/hour/date (0) and day/month/year (1), alternating per subsequence,
-    #         so every batch gets the zone code every 24 s (helps early I1 01.xx pagers).
-    ssi_mode: str = "spec"
+    ivr1: tuple = None  # the network's I1 version (main, sub): None = an edition 1 network
+    # 'time': only zone/hour/date (0) and day/month/year (1), alternating per subsequence, as real
+    #         networks sent: every batch gets the zone code every 24 s.
+    # 'spec': SSIT steps through all 13 values batch by batch (5.3.2.1), 0010 (the version) among
+    #         them: edition 2 only.
+    ssi_mode: str = "time"
     # Experiments: a custom SSIT rotation (one step per batch, like 'spec') used when
     # not empty, and fixed 14-bit fields that replace what an SSIT would carry.
     ssi_types: tuple = ()
@@ -129,8 +141,13 @@ class Network:
         for t, value in self.ssi_fields.items():
             if not 0 <= t <= 15 or not 0 <= value < 1 << 14:
                 raise ValueError(f"SSI field override {t}: {value} (SSIT 0..15, field 0..0x3FFF)")
-        if not (0 <= self.ivr1[0] < 128 and 0 <= self.ivr1[1] < 128):
-            raise ValueError("I1 version numbers are 7 bits: 0..127")
+        if self.ivr1 is not None:
+            if len(self.ivr1) != 2 or not (0 <= self.ivr1[0] < 128 and 0 <= self.ivr1[1] < 128):
+                raise ValueError("I1 version numbers are 7 bits: 0..127")
+        elif self.ssi_mode == "spec" and not self.ssi_types:
+            raise ValueError(f"SSI 'spec' (all 13 types, 0010 among them) is {EDITION_2_HINT}")
+        elif 2 in self.ssi_types and 2 not in self.ssi_fields:
+            raise ValueError(f"SSIT 0010 (the network version) is {EDITION_2_HINT}")
         checks = (("zone", 7), ("country", 127), ("operator", 7), ("paging_area", 63), ("fsi", 31), ("eti", 1), ("bai", 1))
         for name, top in checks:
             value = getattr(self, name)
@@ -140,6 +157,10 @@ class Network:
     @property
     def opid(self) -> int:
         return self.zone << 10 | self.country << 3 | self.operator
+
+    @property
+    def edition(self) -> int:
+        return 1 if self.ivr1 is None else 2
 
 
 @dataclass
@@ -154,15 +175,27 @@ class Page:
     alert: int = 0  # alert type 0..7
     lsb_first_chars: bool = False  # bit order of each character (spec: MSB first)
     home: tuple = None  # (zone, country, operator) of a roaming receiver's home network: EB = 1 + OPID
-    charset: int = None  # additional character set 0..31 (5.5.1.2.3); None = basic set, no AIF
+    charset: int = None  # character set indicator (5.5.1.2.3, edition 2, alpha): None = basic set, no AIF
+    edition: int = 1  # the network's edition: 2 allows the edition 2 forms (see EDITION_2_HINT)
 
     def validate(self):
         if not 0 <= self.address < 1 << 22:
             raise ValueError("local address must fit in 22 bits")
+        if self.edition not in (1, 2):
+            raise ValueError("edition must be 1 or 2")
         if self.home is not None:
             opid(*self.home)  # validates
-        if self.charset is not None and not 0 <= self.charset <= 31:
-            raise ValueError("additional character set must be 0..31")
+        if self.charset is not None:
+            if self.edition < 2:
+                raise ValueError(f"a character set indication is {EDITION_2_HINT}")
+            if self.category != "alpha":
+                raise ValueError("a character set is for alphanumeric messages only (ETS 300 133-2 annex B)")
+            if self.charset not in charset.TABLES:
+                known = ", ".join(f"{c:05b}" for c in sorted(charset.TABLES))
+                raise ValueError(f"character set {self.charset:05b}: no table for it here (known: {known})")
+        if self.number == 0 and self.edition < 2 and self.address >> 4 != GROUP_INITIAL_ADDRESS:
+            raise ValueError(f"message number 0 on an individual call (numbering deactivated) is {EDITION_2_HINT}; "
+                             "edition 1 keeps 0 for group calls")
         limit = MAX_CHARS.get(self.category)
         if limit and len(self.text) > limit:
             raise MessageTooLong(f"{self.category} messages carry at most {limit} characters")
@@ -259,10 +292,10 @@ def message_header(page: Page) -> int:
     return header(page.address, page.number, page.external, 0, normal_vif(page.category, page.urgent, page.alert))
 
 
-def char_codes(category: str, text: str) -> list:
+def char_codes(category: str, text: str, charset_indicator: int = None) -> list:
     """The message as a list of character codes (alpha 7 bit, numeric 4 bit, data 1 bit)."""
     if category == "alpha":
-        return charset.encode_alpha(text)
+        return charset.encode_alpha(text, charset_indicator)
     if category == "numeric":
         return charset.encode_numeric(text)
     if category == "data":
@@ -305,7 +338,7 @@ def data_bits(category: str, codes: list, lsb_first_chars: bool = False, final: 
 
 def message_data_bits(page: Page) -> list:
     """Message characters, terminated and padded to a whole number of 18-bit words."""
-    return data_bits(page.category, char_codes(page.category, page.text), page.lsb_first_chars)
+    return data_bits(page.category, char_codes(page.category, page.text, page.charset), page.lsb_first_chars)
 
 
 def encode_message(head: int, prefix: list = (), data: list = ()) -> list:

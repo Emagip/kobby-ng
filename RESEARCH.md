@@ -58,8 +58,23 @@ Details that mattered:
 - **Lead-in:** a pager off-network for years scans before it locks. Sending network-only batches for 24 s before the
   page helps.
 
+## A sister model: NEC PA3E6-1A
+Tested on air in November 2026 with another ERMES encoder (osmocom-analog `ermes`), on a single channel. It behaves
+like a receiver built to edition 1 (1992) of the air interface:
+- **Character set indication (edition 2, 11-bit AIF):** both test pages were dropped and the pager froze until it
+  was recovered. Edition 1 has a 5-bit AIF there, with the sets "for future definition".
+- **Long-message procedure:** not handled. In the edition 2 form the AIT 000 first part was dropped and the AIT 001
+  parts were shown as separate messages; in the edition 1 form (AIT 001 in every part) every part was shown as a
+  separate message.
+- **Message order in a batch:** it missed its message behind a message to a higher local address and found it
+  behind lower ones, so messages are best sent in ascending order of local address.
+- **BAI = 1** on a single channel: no lock and no pages, as the standard says home receivers should not lock there.
+
+Whether the -1B does the same is not tested; that is why kobby-ng now runs an edition 1 network by default.
+
 ## Open questions
-- **Does the Kobby support the long-message procedure** (§10.4, `--long`), and does it alert once or per part?
+- **Does the Kobby support the long-message procedure** (§10.4, `--long`), and does it alert once or per part? The
+  PA3E6-1A does not (above).
 - **Its largest single message.** 1000 characters works; 3300 sent once is still to try.
 - **Remote programming** (§10.7): does the PA3E6-1B implement it? Its memory has a "REMOTE" area that suggests so.
   Untested, because the programmer can't write that area back if something goes wrong.

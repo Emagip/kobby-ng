@@ -68,18 +68,36 @@ class TestController(unittest.TestCase):
         self.assertEqual(sorted(m.text for m in rx.messages(b)), ["msg 0", "msg 1", "msg 2", "msg 3"])
 
     def test_long_message_procedure(self):
-        page = P.Page(A1, TEXT[:800], number=6, urgent=True, alert=4)
+        # edition 2: the first part AIT 000; edition 1: AIT 001 in every part (-4 ed.1 6.5.1.2.1)
+        for edition, first_ait in ((2, P.AIT_LONG_FIRST), (1, P.AIT_LONG_NEXT)):
+            page = P.Page(A1, TEXT[:800], number=6, urgent=True, alert=4, edition=edition)
+            ctrl = pnc.Controller(self.net)
+            ctrl.submit(pnc.long_message(page, 300))
+            parts = rx.messages(on_air(ctrl, 4))
+            self.assertEqual([p.ait for p in parts], [first_ait, P.AIT_LONG_NEXT, P.AIT_LONG_NEXT])
+            self.assertEqual([p.link_counter for p in parts], [5600, 3500, 1400])  # bits still to come
+            whole = rx.assemble_long(parts, edition)
+            self.assertEqual(len(whole), 1)
+            self.assertEqual(whole[0].text, TEXT[:800])
+            self.assertEqual(whole[0].ain, 0)  # complete
+            self.assertTrue(whole[0].urgent)
+            self.assertEqual(whole[0].alert, 4)
+
+    def test_long_message_missing_parts(self):
+        page = P.Page(A1, TEXT[:800], number=6)
+        parts = rx.messages(on_air(self._started(pnc.long_message(page, 300)), 4))
+        # edition 2: without its AIT 000 part the rest is incomplete
+        page2 = P.Page(A1, TEXT[:800], number=6, edition=2)
+        parts2 = rx.messages(on_air(self._started(pnc.long_message(page2, 300)), 4))
+        self.assertIsNone(rx.assemble_long(parts2[1:], 2)[0].ain)
+        # a part lost in the middle: its link counter does not continue, both pieces incomplete
+        whole = rx.assemble_long([parts[0], parts[2]], 1)
+        self.assertEqual([w.ain for w in whole], [None, None])
+
+    def _started(self, call):
         ctrl = pnc.Controller(self.net)
-        ctrl.submit(pnc.long_message(page, 300))
-        parts = rx.messages(on_air(ctrl, 4))
-        self.assertEqual([p.ait for p in parts], [P.AIT_LONG_FIRST, P.AIT_LONG_NEXT, P.AIT_LONG_NEXT])
-        self.assertEqual([p.link_counter for p in parts], [5600, 3500, 1400])  # bits still to come
-        whole = rx.assemble_long(parts)
-        self.assertEqual(len(whole), 1)
-        self.assertEqual(whole[0].text, TEXT[:800])
-        self.assertEqual(whole[0].ain, 0)  # complete
-        self.assertTrue(whole[0].urgent)
-        self.assertEqual(whole[0].alert, 4)
+        ctrl.submit(call)
+        return ctrl
 
     def test_long_numeric_and_data(self):
         for category, text in (("numeric", "0123456789" * 40), ("data", "1011" * 100)):
@@ -91,7 +109,7 @@ class TestController(unittest.TestCase):
 
     def test_link_counter_matches_spec_example(self):
         # 10.4 example: alphanumeric, urgent, alert 4, 10 000 bits -> AIF 10 0010011100010000
-        page = P.Page(A1, "x" * (10000 // 7), number=1, urgent=True, alert=4)
+        page = P.Page(A1, "x" * (10000 // 7), number=1, urgent=True, alert=4, edition=2)
         call = pnc.long_message(page, 2000 // 7)
         words = call.parts[0].words
         info = bch.decode(words[2])[0]
@@ -123,13 +141,13 @@ class TestController(unittest.TestCase):
 
     def test_charset_retransmit_and_remote(self):
         ctrl = pnc.Controller(self.net)
-        ctrl.submit(pnc.individual(P.Page(A2, "set 5", number=3, charset=5, urgent=True, alert=2)))
+        ctrl.submit(pnc.individual(P.Page(A2, "Ґанок ЄЇІ", number=3, charset=5, urgent=True, alert=2, edition=2)))
         ctrl.submit(pnc.retransmit_number(A1, 9))
         ctrl.submit(pnc.remote_programming(A2, 4, "address", "add", zone=2, country=8, operator=3,
                                            initial_address=0x2AAAA))
         ctrl.submit(pnc.remote_programming(A2, 5, "home_ss", "default", sm=0b10101, nl=2))
         msgs = {m.number: m for m in rx.messages(on_air(ctrl, 1))}
-        self.assertEqual((msgs[3].charset, msgs[3].text, msgs[3].urgent, msgs[3].alert), (5, "set 5", True, 2))
+        self.assertEqual((msgs[3].charset, msgs[3].text, msgs[3].urgent, msgs[3].alert), (5, "Ґанок ЄЇІ", True, 2))
         self.assertEqual((msgs[9].ait, msgs[9].ain), (P.AIT_MISC, P.MISC_RETRANSMIT_NUMBER))
         self.assertEqual(msgs[4].remote, {"what": "address", "function": "add", "opid": P.opid(2, 8, 3),
                                           "initial_address": 0x2AAAA})

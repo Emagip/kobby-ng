@@ -26,6 +26,26 @@ assert len(ALPHA_TABLE) == 128
 
 _ALPHA_ENCODE = {ch: code for code, ch in enumerate(ALPHA_TABLE) if code not in (EOM, 0x1B)}
 
+# Table B.13 p.62-63 (grid B.14 p.64), character set indicator 00101: the optional Cyrillic set, with the
+# Ukrainian letters Є І Ї Ґ. An edition 2 feature: sent with the 11-bit AIF of ETS 300 133-4 (1997) Fig.13.
+# 0x11 is EOM and 0x1B ESCAPE, as in B.3. No Latin letters and no $ & @ _ in this set.
+CYRILLIC_TABLE = (
+    "ЂЃѓЉЊЌЋЏђљ\nњќ\rћџ"
+    "Ў\x00ўЈҐЁЄЇІіґ\x00ёєјЅ"
+    " !\"#ѕ%ї'()*+,-./"
+    "0123456789:;<=>?"
+    "АБВГДЕЖЗИЙКЛМНОП"
+    "РСТУФХЦЧШЩЪЫЬЭЮЯ"
+    "абвгдежзийклмноп"
+    "рстуфхцчшщъыьэюя"
+)
+assert len(CYRILLIC_TABLE) == 128
+
+# Additional character sets with a table here (ETS 300 133-2 annex B): indicator -> table.
+# 00000 is the basic set, B.3, the one sent with no indication at all.
+TABLES = {0: ALPHA_TABLE, 5: CYRILLIC_TABLE}
+_ENCODE = {cs: {ch: code for code, ch in enumerate(t) if code not in (EOM, 0x1B)} for cs, t in TABLES.items()}
+
 NUMERIC_TABLE = "0123456789/ U-.%"
 _NUMERIC_ENCODE = {ch: code for code, ch in enumerate(NUMERIC_TABLE)}
 
@@ -39,27 +59,31 @@ def _fold(ch: str) -> str:
     return "".join(c for c in base if not unicodedata.combining(c)) or "?"
 
 
-def encode_alpha(text: str) -> list:
-    """Return the list of 7-bit codes for text, folding unsupported characters."""
+def encode_alpha(text: str, charset: int = None) -> list:
+    """Return the list of 7-bit codes for text in the basic set (charset None or 0) or an
+    additional set of TABLES, folding unsupported characters."""
+    enc = _ENCODE[charset or 0]
     codes = []
     for ch in text:
         if ch == "\n":
-            codes.extend((_ALPHA_ENCODE["\r"], _ALPHA_ENCODE["\n"]))
+            codes.extend((enc["\r"], enc["\n"]))
             continue
-        if ch in _ALPHA_ENCODE:
-            codes.append(_ALPHA_ENCODE[ch])
+        if ch in enc:
+            codes.append(enc[ch])
             continue
         for sub in _fold(ch):
-            codes.append(_ALPHA_ENCODE.get(sub, _ALPHA_ENCODE["?"]))
+            codes.append(enc.get(sub, enc["?"]))
     return codes
 
 
-def decode_alpha(codes) -> str:
+def decode_alpha(codes, charset: int = None) -> str:
+    """Text of 7-bit codes; a set without a table here is shown in the basic set."""
+    table = TABLES.get(charset or 0, ALPHA_TABLE)
     out = []
     for code in codes:
         if code == EOM:
             break
-        out.append(ALPHA_TABLE[code] if code != 0x1B else "<ESC>")
+        out.append(table[code] if code != 0x1B else "<ESC>")
     return "".join(out)
 
 

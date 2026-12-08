@@ -121,9 +121,14 @@ def network_from(args, operator=None, paging_area=None) -> P.Network:
         eti=int(args.eti),
         bai=int(args.bai),
         ssi_mode=args.ssi,
+        ivr1=getattr(args, "network_version", None),
     )
     net.validate()
     return net
+
+
+def edition_of(args) -> int:
+    return 2 if getattr(args, "network_version", None) else 1
 
 
 def category_of(args) -> str:
@@ -141,6 +146,7 @@ def page_from(args, address, text, number) -> P.Page:
         lsb_first_chars=args.lsb_chars,
         home=getattr(args, "home", None),
         charset=getattr(args, "charset", None),
+        edition=edition_of(args),
     )
     page.validate()
     return page
@@ -736,6 +742,18 @@ def home_network(text: str) -> tuple:
     return parts
 
 
+def network_version(text: str) -> tuple:
+    """'2.1' or '02.01' -> (2, 1): the I1 version an edition 2 network sends in SSIT 0010."""
+    main, dot, sub = text.partition(".")
+    try:
+        version = (int(main), int(sub)) if dot else None
+    except ValueError:
+        version = None
+    if version is None or not all(0 <= v < 128 for v in version):
+        raise argparse.ArgumentTypeError("MAIN.SUB, each 0-127, e.g. 2.1")
+    return version
+
+
 def add_common(p, address=True):
     if address:
         p.add_argument("--address", type=int_auto, required=True, help="22-bit local address, e.g. 0x123456")
@@ -749,8 +767,14 @@ def add_common(p, address=True):
     g.add_argument("--fsi", type=int, default=30, help="frequency subset indicator (30: every FSN)")
     g.add_argument("--channel", default="1",
                    help="ERMES channel(s): 1-16 (1 = 169.425 MHz), a list like 1,8 or 'all' for the 16 at once")
-    g.add_argument("--ssi", choices=("spec", "time"), default="spec",
-                   help="supplementary info: 'spec' cycles all 13 types; 'time' sends zone/clock every other subsequence")
+    g.add_argument("--network-version", type=network_version, metavar="MAIN.SUB",
+                   help="(ed.2) run an edition 2 network (ETS 300 133-4, 1997) with this I1 version, e.g. 2.1: "
+                        "allows the options marked (ed.2). Default: an edition 1 network (1992), which older "
+                        "pagers were built to")
+    g.add_argument("--ssi", choices=("spec", "time"), default="time",
+                   help="supplementary info: 'time' (default) sends zone/clock and date by turns, one type per "
+                        "subsequence, as real networks did; (ed.2) 'spec' cycles all 13 types, the network "
+                        "version among them")
     g.add_argument("--eti", action="store_true", help="set the external traffic indicator in every batch "
                    "(it is set automatically in batches that address a roaming receiver)")
     g.add_argument("--bai", action="store_true", help="set the border area indicator")
@@ -766,17 +790,21 @@ def add_message(p, default_text):
     g.add_argument("--number", type=int, help="force the message number (default: auto 1..31 per address)")
     g.add_argument("--lsb-chars", action="store_true", help="send each 7-bit character LSB first")
     g.add_argument("--data", action="store_true", help="transparent data: --text is a string of 0/1 bits")
-    g.add_argument("--no-number", action="store_true", help="message number 0 (numbering off)")
+    g.add_argument("--no-number", action="store_true", help="(ed.2) message number 0 (numbering deactivated)")
     g.add_argument("--long", action="store_true",
                    help="use the long-message procedure: parts with a link counter, one per subsequence "
-                        "(default: one message that continues across batches)")
+                        "(default: one message that continues across batches). Edition 1: AIT 001 in every "
+                        "part; (ed.2) the first part AIT 000")
     g.add_argument("--part-chars", type=int, default=300, help="with --long: characters per part")
     g.add_argument("--group", type=address_list,
                    help="group call: --address plus these addresses (comma separated) get the text once, "
                         "through a common temporary address")
     g.add_argument("--home", type=home_network,
                    help="the receiver is roaming: its home network ZONE,COUNTRY,OPERATOR (sets the external bit)")
-    g.add_argument("--charset", type=int, help="additional character set number 0-31 (sent in the AIF)")
+    g.add_argument("--charset", type=int,
+                   help="(ed.2) alphanumeric text in an additional character set, sent with its indicator in "
+                        "the AIF: 5 = Cyrillic (ETS 300 133-2 table B.13, Ukrainian letters included), "
+                        "0 = the basic set with the indication")
     g.add_argument("--once", action="store_true", help="send the call once instead of every subsequence")
     g.add_argument("--repeat", action="store_true",
                    help="repeat the call every subsequence even when it is longer than one batch")
@@ -908,6 +936,19 @@ def finish_args(ap, args):
         args.channels = parse_channels(args.channel)
     except ValueError as e:
         ap.error(f"--channel: {e}")
+    if hasattr(args, "zone"):
+        try:
+            net = network_from(args)
+        except ValueError as e:
+            ap.error(str(e))
+        if net.edition == 2:
+            print(f"edition 2 network (ETS 300 133-4, 1997), I1 version {net.ivr1[0]:02d}.{net.ivr1[1]:02d}: "
+                  "edition 1 receivers may not understand the options marked (ed.2)")
+    if hasattr(args, "text") and getattr(args, "address", None) is not None:
+        try:  # the message options, checked before anything goes on air
+            page_from(args, args.address, args.text, 1 if args.number is None else args.number)
+        except ValueError as e:
+            ap.error(str(e))
     args.start_epoch = P.next_subsequence_start(time.time() + 2.0)
     if hasattr(args, "sample_rate") and args.if_offset is None:
         if len(args.channels) > 1:

@@ -62,9 +62,10 @@ Pure functions and two dataclasses.
 - **Timing:** `channel_frequency(n)`, `batch_in_slot(channel, slot)` / `slot_of_batch(channel, batch)` (the Figure 3
   shift), `slot_length(slot)`, `slot_offset_seconds(slot)`, `subsequence_at(epoch) -> (cycle, ssn, start)`.
 - **`Network`:** what every batch's system information says (zone, country, operator, paging area, FSI, ETI, BAI),
-  plus `ssi_mode`.
+  plus `ssi_mode` and `ivr1` (the I1 version: None = an edition 1 network, else edition 2; `edition`).
 - **`Page`:** one message to one receiver: `address` (22-bit local), `text`, `category`
-  (`tone|numeric|alpha|data`), `number`, `urgent`, `alert`, `home` (a roaming receiver's home OPID tuple), `charset`.
+  (`tone|numeric|alpha|data`), `number`, `urgent`, `alert`, `home` (a roaming receiver's home OPID tuple), `charset`,
+  `edition` (2 allows the edition 2 forms; `validate()` refuses them in edition 1).
   Its properties `initial_address` and `batch` split the address.
 - **System information:** `system_information()` gives the two SI words; `supplementary_information()` the SSI word for
   a given SSIT; `ssit_for()` steps SSIT 0-12 batch by batch.
@@ -181,8 +182,10 @@ frequency samples ─► find_sync() ─► decode_batch() per sync ─► link_
    - the home OPID;
    - the AIF: link counter, character set, CTAP pointer, remote-programming content;
    - the text.
-5. **`assemble_long(messages)`:** joins long-message parts by (address, number). It marks the result complete when
-   the link counter of the last part equals the bits it carried.
+5. **`assemble_long(messages, edition)`:** joins long-message parts by (address, number). It marks the result
+   complete when the link counters run on from part to part and the last one equals the bits it carried. In
+   edition 1 (AIT 001 in every part) a part that opens a message counts as its first; `network_edition(batches)`
+   gives 2 when the network sent SSIT 0010.
 
    **`resolve_group_calls(messages)`:** pairs CTAP pointer messages with the CTA message that follows.
 

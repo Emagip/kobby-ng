@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+- **Edition 1 by default.** The network is an edition 1 (1992) one unless `--network-version MAIN.SUB` is given
+  (web console: the I1 version field). What only edition 2 (1997) has is refused without it, with the reason, and
+  marked (ed.2) in the help:
+  - `--ssi spec` (the 13-type cycle, with SSIT 0010); the default SSI is now `time`;
+  - the long-message first part AIT 000: edition 1 sends AIT 001 in every part;
+  - `--charset` (the 11-bit AIF), now for alphanumeric messages only and only for sets with a table;
+  - `--no-number` / number 0 on an individual call.
+- **Cyrillic character set** (ETS 300 133-2 table B.13, indicator 00101) with the Ukrainian letters: `--charset 5`
+  encodes and the receiver decodes it.
+- **Receiver:** long messages in the edition 1 form are assembled; a part whose link counter does not continue the
+  one before marks the message incomplete. The edition is taken from the SSI (type 0010 seen = edition 2).
+- Docs: the two editions in [docs/ERMES.md](docs/ERMES.md#two-editions); RESEARCH.md: what the NEC PA3E6-1A did.
+
 ## v0.6.0 (2026-12-07)
 - **Confirmed on the pager:** the web console on air, and random pages from both the console and `serve`.
 - **Web console** (`tools/kobby_web.py`): a live network controlled from a browser or a JSON API.

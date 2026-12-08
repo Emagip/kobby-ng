@@ -17,6 +17,24 @@ This guide covers the air interface, with what this project learned by making a 
 
 All parts are free from etsi.org (`https://www.etsi.org/deliver/etsi_i_ets/300100_300199/3001330N/`).
 
+### Two editions
+ETS 300 133-4 has two editions: **edition 1** (July 1992) and **edition 2** (November 1997, air interface version
+02.01). Pagers built before 1997 follow edition 1, and they may not understand what edition 2 added. kobby-ng runs an
+**edition 1 network by default**. `--network-version 2.1` makes it an edition 2 network, which allows the options
+marked **(ed.2)**:
+
+| Edition 2 only | Edition 1 instead |
+|---|---|
+| SSI type 0010, the network's version, sent in the 13-type SSI cycle (`--ssi spec`, §5.3.2.1) | types 0000 and 0001 only (`--ssi time`, the default) |
+| long message: first part AIT 000 (110 with a character set), the others 001 (101) (Table 10) | AIT 001 in every part, with the same AIF (ed.1 §6.5.1.2.1) |
+| character set indication: 11-bit AIF with UMI, alert, set and category (Fig.13), with defined sets such as Cyrillic 00101 (ETS 300 133-2 table B.13) | a 5-bit AIF, with the sets "for future definition" (ed.1 §6.5.1.2.3); not sent here |
+| message number 0 on an individual call, "when the message numbering is deactivated" (Table 8) | 0 only for group calls (ed.1 §6.5.1) |
+
+A NEC PA3E6-1A (the -1B's sister model) dropped pages with the 11-bit character set AIF and froze until recovered. It
+does not handle the long-message procedure: in the edition 2 form it dropped the AIT 000 first part and showed the
+others as separate messages, and in the edition 1 form it showed every part as a separate message (see
+[RESEARCH.md](../RESEARCH.md)).
+
 ---
 
 ## 1. The radio layer
@@ -126,14 +144,17 @@ word 2: FSI (5)     | cycle (6)    | SSN (3)         | batch (4)
 | Cycle, SSN, batch | where this batch is in time. A pager uses it to find its place in the UTC grid. |
 
 ### SSI: one codeword in every batch (§5.3.2)
-4-bit type (SSIT) + 14-bit field. The network steps through the type values, one per batch. **Only three types are
-defined**:
+4-bit type (SSIT) + 14-bit field. **Only three types are defined**:
 
 | SSIT | Field |
 |---|---|
 | 0000 | zone (3) \| local hour (5) \| day of month (5) \| reserved |
 | 0001 | day of week (3, Monday = 1) \| month (4) \| year since 1990 (7) |
-| 0010 | network's air-interface version: main (7) . sub (7), e.g. 02.01 |
+| 0010 | (edition 2) network's air-interface version: main (7) . sub (7), e.g. 02.01 |
+
+The standard sets no schedule for edition 1. Real networks sent 0000 and 0001 by turns, which is `--ssi time` (the
+default here: one type per subsequence). An edition 2 network steps through 13 type values, one per batch
+(§5.3.2.1): `--ssi spec`, which needs `--network-version`.
 
 The pager takes its **date and time** from these fields, and the **zone** half of the OPID from SSIT 0000.
 (The minutes and seconds come from the cycle number and the batch timing.) This is why a Kobby's clock sets itself
@@ -209,6 +230,11 @@ The alphanumeric table (ETS 300 133-2 annex B.3) is the same as the later **GSM 
 `£`=1, `$`=2, … `A`=0x41, with accented letters such as é è à ç ä ö ñ ü. It has no ê, ô or €: `ermes/charset.py`
 replaces those with plain letters.
 
+(Edition 2) With `--charset 5` an alphanumeric message is sent in the optional Cyrillic set (ETS 300 133-2 table
+B.13, character set indicator 00101, with the Ukrainian letters Є І Ї Ґ), and the indicator goes in the AIF of AIT 100
+AIN 0010. Annex B defines other optional sets; only those with a table in `ermes/charset.py` are accepted, and for
+alphanumeric messages only.
+
 The bit order puzzled some decoders. The spec says MSB first, and a real Kobby shows text correctly that way
 (`--lsb-chars` exists only to test the alternative).
 
@@ -237,10 +263,10 @@ the home OPID, for a roaming receiver), padded to a whole codeword.
 
 | AIT | Purpose | AIN | AIF |
 |---|---|---|---|
-| 000 / 001 | long message, first / next part | urgent (1) + alert type (3) | category (2) + link counter (16) |
-| 110 / 101 | the same, with an additional character set | same | category (2) + link counter (16) + set (5) + reserved (2) |
+| 000 / 001 | long message, first / next part (edition 1: 001 in every part) | urgent (1) + alert type (3) | category (2) + link counter (16) |
+| 110 / 101 | (edition 2) the same, with an additional character set | same | category (2) + link counter (16) + set (5) + reserved (2) |
 | 010 | **remote programming** of the receiver | what to change | function (2) + data |
-| 100 | miscellaneous | 0001: latest message number; 0010: character set | none; or urgent (1), alert (3), set (5), category (2) |
+| 100 | miscellaneous | 0001: latest message number; 0010: character set | none; or (edition 2) urgent (1), alert (3), set (5), category (2) |
 | 111 | group call pointer | pointer 0-15 | none |
 
 ### 7.1 Messages longer than a batch: continuation (§10.5, §10.6)
@@ -254,7 +280,8 @@ subsequence. One batch holds about 360 alphanumeric characters; the system maxim
 
 ### 7.2 The long-message procedure (§10.4)
 For messages sent in pieces, with gaps in between: each **part** is a complete, separately addressed message (its own
-initial address, its own header, the same message number). The first part has AIT 000 and the others 001. Every part's
+initial address, its own header, the same message number). In edition 2 the first part has AIT 000 and the others
+001; edition 1 has only 001, in every part, so a receiver tells the first part by having nothing open. Every part's
 AIF carries a **link counter**, the number of message bits still to be sent including this part, so the receiver
 knows when it is complete and whether a part is missing. Parts that are not last carry no filler; numeric and data
 parts must therefore end on a codeword boundary.

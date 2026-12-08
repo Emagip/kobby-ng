@@ -130,6 +130,20 @@ class TestRequests(unittest.TestCase):
         with self.assertRaises(ValueError):
             s.set_traffic({"rate": 500})
 
+    def test_edition_follows_the_network(self):
+        s = station()
+        self.assertIsNone(s.network_status()["ivr1"])  # edition 1 by default
+        with self.assertRaises(ValueError):
+            s.page({"address": MINE, "text": "Привіт", "charset": 5})
+        with self.assertRaises(ValueError):
+            s.set_network({"ssi_mode": "spec"})
+        s.set_network({"ivr1": "2.1", "ssi_mode": "spec"})
+        s.page({"address": MINE, "text": "Привіт", "charset": 5})
+        with self.assertRaises(ValueError):  # 'spec' needs the version
+            s.set_network({"ivr1": ""})
+        s.set_network({"ivr1": "", "ssi_mode": "time"})
+        self.assertIn("edition 1", s.describe_network())
+
     def test_default_repeats(self):
         s = station("--repeats", "3")
         self.assertEqual(s.page({"address": MINE, "text": "a"})["repeats"], 3)
@@ -305,7 +319,8 @@ class TestCustomSSI(unittest.TestCase):
         net = P.Network(ssi_types=(2, 5), ssi_fields={5: 0x0ABC})
         self.assertEqual([P.ssit_at(net, 0, 0, s) for s in range(4)], [2, 5, 2, 5])
         self.assertEqual(P.supplementary_information(net, 5, datetime.datetime(2026, 1, 1)), 5 << 14 | 0x0ABC)
-        self.assertEqual(P.ssit_at(P.Network(), 3, 2, 7), P.ssit_for(3, 2, 7))
+        self.assertEqual(P.ssit_at(P.Network(ssi_mode="spec", ivr1=P.IVR1), 3, 2, 7), P.ssit_for(3, 2, 7))
+        self.assertEqual(P.ssit_at(P.Network(), 0, 1, 7), 1)  # default 'time'
         self.assertEqual(P.ssit_at(P.Network(ssi_mode="time"), 0, 1, 7), 1)
 
 

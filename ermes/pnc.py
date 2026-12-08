@@ -86,11 +86,15 @@ def _split(category: str, codes: list, chars: int) -> list:
 
 def long_message(page: P.Page, part_chars: int = 300) -> Call:
     """The long-message procedure (10.4): every part is a separately addressed
-    message with the same number; AIF = category + link counter (bits still to come)."""
+    message with the same number; AIF = category + link counter (bits still to come).
+
+    Edition 2 (page.edition 2) marks the first part AIT 000 (110 with a character set), the
+    others 001 (101). Edition 1 sends AIT 001 in every part with the same AIF (-4 ed.1
+    6.5.1.2.1 p.18, 11.4 p.30)."""
     page.validate()
     if page.category == "tone":
         raise ValueError("a tone call has no text to split")
-    codes = P.char_codes(page.category, page.text)
+    codes = P.char_codes(page.category, page.text, page.charset)
     width = P.CHAR_BITS[page.category]
     pieces = _split(page.category, codes, part_chars)
     remaining = len(codes) * width
@@ -101,7 +105,7 @@ def long_message(page: P.Page, part_chars: int = 300) -> Call:
     for n, piece in enumerate(pieces):
         first, last = n == 0, n == len(pieces) - 1
         if page.charset is None:
-            ait = P.AIT_LONG_FIRST if first else P.AIT_LONG_NEXT
+            ait = P.AIT_LONG_FIRST if first and page.edition >= 2 else P.AIT_LONG_NEXT
             aif = P._bits(P.CATEGORIES[page.category], 2) + P._bits(remaining, 16)
         else:
             ait = P.AIT_LONG_FIRST_CHARSET if first else P.AIT_LONG_NEXT_CHARSET
@@ -134,7 +138,7 @@ def group_call(members, page: P.Page, ctap: int, channel: int = 1) -> Call:
                           f"{address:06X} #{number} -> CTAP {ctap}", home is not None))
     cta = P.GROUP_INITIAL_ADDRESS << 4 | ctap
     message = P.Page(cta, page.text, page.category, 0, page.urgent, page.alert, page.lsb_first_chars,
-                     charset=page.charset)
+                     charset=page.charset, edition=page.edition)
     parts.append(Part(None, ctap, P.page_codewords(message), f"CTA {cta:06X}: {page.text!r}"))
     return Call(parts, f"group of {len(members)} via CTAP {ctap}")
 
