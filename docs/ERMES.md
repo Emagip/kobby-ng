@@ -187,7 +187,7 @@ One local address, several spellings:
 |---|---|---|
 | hex | `0x318E40` | the standard's bit fields; the -1B's red sticker (6 hex digits and `*`) |
 | decimal | `3247680` | |
-| NEC "TOKYO HEX": the local address × 4, 6 hex digits | `C63900` | NEC's programming software can show ADDRESS1 this way ([codeplug](NEC_PA3E6-1B_CODEPLUG.md)) |
+| NEC "TOKYO HEX": the local address × 4, 6 hex digits | `C63900` | NEC's programming software can show ADDRESS1 this way ([codeplug](NEC_PA3E6-1B_CODEPLUG.md)); the label of a PA3E6-1A reads `CODE C63900` |
 | initial address + batch | 202980 (0x318E4), batch A | what goes on air: the IA codeword in batch A's address partition |
 
 `kobby_tx.py` takes the first three (`--address 0x318E40`, `3247680` or `nec-C63900`), and so do `serve`, the JSON

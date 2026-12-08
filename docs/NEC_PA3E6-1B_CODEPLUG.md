@@ -7,7 +7,8 @@ Source: `ERM1BV3.ROM` from NEC's DOS *Universal Code Programmer* v6.71
 
 The .ROM files are obfuscated text. Decode them with `tools/necrom.py` (method below).
 The header names the chip "MK1.5 6250bps", gives the authors (H. Kondo, S. Muramatsu) and dates the
-editions 94.12.01 → 95.06.01.
+editions 94.12.01 → 95.06.01. The earlier map, `ERM1BV2.ROM`, is headed `;PA3E6-1A/1B`: the -1A and the -1B share
+this map, so what is found on one of them applies to the other's codeplug.
 
 ## Programming link (from the ROM header and NECUCP1.WRI)
 - PC ↔ NEC **EZ2870** interface box: RS-232 at **1200 bit/s, 7 data bits, even parity, 1 stop bit**.
@@ -21,7 +22,7 @@ editions 94.12.01 → 95.06.01.
 
 | Addr | Contents |
 |---|---|
-| 0x00 | `MCF1 MCF0` receiving language, `LANG4..0` system language |
+| 0x00 | `MCF1 MCF0` receiving language, `LANG4..0` system language: 00111 ERMES (STD) (default), 00110 English (UK), 00101 Spanish, 00100 German, 00011 French, 00010 Swedish, 00001 Norwegian, 00000 Italian, 01000 / 01001 Optional 1 / 2 (`ERM1BV2.ROM`) |
 | 0x01 | normal call alert: speaker / LED / vibrator (N), alert tone form `MFRQ`, frequency `FRQ1..0` |
 | 0x02 | low-voltage alert: speaker / LED / vibrator, `LMFRQ`, `LFRQ1..0` |
 | 0x03 | volumes and memory-mode alert flags (N = normal, M = memory) |
@@ -43,7 +44,7 @@ editions 94.12.01 → 95.06.01.
 | **0x19** | `HOMPA` **check the PA code** (default No), `1PA5..0` paging area (0-63) |
 | 0x1A | `1ENL2..0`, `1HNL2..0` cycle battery saving (defaults 2 / 0) |
 | 0x1B | `1SM4..0` subsequence mask in the home area (default 31 = all) |
-| **0x1C-0x1F** | **ADDRESS1**, 22-bit local address. The UCP shows it as hex 000000-3FFFFF, or ×4 "TOKYO HEX" 000000-FFFFFC. NEC default 318E40 |
+| **0x1C-0x1F** | **ADDRESS1**, 22-bit local address. The UCP shows it as hex 000000-3FFFFF, or ×4 "TOKYO HEX" 000000-FFFFFC. NEC default 318E40 (TOKYO HEX C63900) |
 | 0x20-0x25 | the same fields for address 2 |
 | 0x26-0x29 | ADDRESS2 |
 | 0x2A | `FSN3..0` frequency subset number (default 8) |
@@ -82,6 +83,25 @@ This looks like an over-the-air kill switch: a special message (SOH, HED, then I
 An operator would use it for unpaid accounts. It is NEC's own feature, not part of the ERMES spec, and the exact message
 format is still unknown. On the unit read here `RCVINH` is off, so it doesn't matter for paging it. An inside sticker
 reading "68" matches the HED/INH codes.
+
+More from NEC's other maps (UCP v6.71), still unconfirmed on a pager:
+- NEC's POCSAG models use the same five codes with different defaults: SOH 0x01, HED 0x68 `h`, INH 0x68 `h`, CAN 0x51
+  `Q`, STX 0x02. Their maps add `RINCHA` (the codes sent as control or as printable characters) and `RIN` "RIH Format"
+  (Standard / Option). The 21A's change list has "RIH Code (SOH) default 0x0E -> 0x01" (October 1994).
+- A guess from the names, not tested: lock = SOH HED INH STX and release = SOH HED CAN STX, as the text of a message to
+  the pager's own address. With the ERMES defaults that is `CR h h ESC` and `CR h Q ESC`.
+- `RIN2..1` (0x38) would then be the latched inhibit state of addresses 1 and 2.
+
+## The label
+On a PA3E6-1A (NEC's default address), the label reads `CODE C63900`: the first address in TOKYO HEX, 0x318E40 × 4.
+The -1B read here has a different label ("C" + 6 decimal digits + 1 hex digit, see RESEARCH.md), which can't be TOKYO
+HEX (8 characters, not 6). Either way, read the pager before trying to page it (below).
+
+## The clock
+ERMES has no "set the clock" message: a pager takes the minute from the cycle number and the hour, date, month and
+year from SSI types 0000 and 0001 (see [ERMES.md](ERMES.md)). This map has only `TMDSP` (show the clock on the
+standby screen). NEC's later ERMES map for the PA3E6-26B (`ERM26EUR.ROM`, "LAPIS2", 1996) adds `ATADJE` "Auto Time
+Adjuster", On by default: the same feature, now switchable.
 
 ## The obfuscation
 Each byte is substituted through a fixed table. The table is mostly made of groups of four cipher values (`c >> 2`)
