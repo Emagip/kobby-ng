@@ -168,12 +168,15 @@ def call_job(args, numbering, text=None, address=None) -> Job:
     address = args.address if address is None else address
     text = args.text if text is None else text
     page = page_from(args, address, text, numbering.next(address))
+    if page.category == "numeric" and not page.text:
+        # sent all the same: the header with no data words (the standard has no empty numeric message)
+        print(f"note: numeric page to {address:06X} with no digits: sent as the header only")
     if getattr(args, "group", None):
         members = [(page.address, page.number, page.home)]
         members += [(a, numbering.next(a), page.home) for a in args.group]
-        ctap = numbering.next_ctap()
-        key = f"group {'+'.join(f'{m[0]:06X}' for m in members)} CTAP {ctap}"
-        return Job(key, lambda ch: pnc.group_call(members, page, ctap, ch), text, not args.once,
+        # the controller chooses a free CTAP when the call starts (10.8.2)
+        key = f"group {'+'.join(f'{m[0]:06X}' for m in members)} #{page.number}"
+        return Job(key, lambda ch: pnc.group_call(members, page), text, not args.once,
                    tuple(m[0] for m in members))
     if getattr(args, "long", False):
         # sent once unless --repeat: a repeated long message only fills the pager's memory
@@ -424,7 +427,8 @@ def render(plan, args, sink, start_epoch, max_drain=100, clock=None, log=None):
     clock = clock or datetime.datetime.fromtimestamp
     log = log or (lambda text: print(text, flush=True))
     mod = make_modulator(args)
-    ctrls = {ch: pnc.Controller(P.Network(), ch) for ch in args.channels}
+    ctrls = {ch: pnc.Controller(P.Network(), ch, group_same_batch=getattr(args, "group_same_batch", False))
+             for ch in args.channels}
     sent = {ch: set() for ch in args.channels}
     shown = 0
     index, net = 0, None
@@ -778,6 +782,10 @@ def add_common(p, address=True):
     g.add_argument("--eti", action="store_true", help="set the external traffic indicator in every batch "
                    "(it is set automatically in batches that address a roaming receiver)")
     g.add_argument("--bai", action="store_true", help="set the border area indicator")
+    g.add_argument("--group-same-batch", action="store_true",
+                   help="group calls: each member's pointer in the batch of its initial address (ETS 300 133-5 "
+                        "Fig.16). Default: in a later batch, as ETS 300 133-4 10.3 has the member search "
+                        "\"in subsequent batches\"")
 
 
 def add_message(p, default_text):

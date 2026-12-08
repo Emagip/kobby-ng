@@ -10,7 +10,7 @@ ermes/          the ERMES air interface: a library, no I/O
   bch.py          BCH(30,18) encoder and 2-error decoder
   charset.py      alphanumeric (table B.3) and numeric (B.1) character sets
   protocol.py     constants, timing, Network/Page, SI/SSI, message encoding, stateless batch builder
-  pnc.py          network controller: schedules calls into a message stream across batches
+  pnc.py          network controller: fills each batch from the calls waiting, messages run on across batches
   modem.py        4-FSK modulator (1 or 16 channels), FM discriminator, IQ file formats
   rx.py           reference receiver: samples -> batches -> messages
   traffic.py      simulated traffic: message templates, background pages, random pages to chosen receivers
@@ -92,24 +92,34 @@ of a group call) plus the codewords of one addressed message. Builders:
 |---|---|
 | `individual(page)` | one part, any length |
 | `long_message(page, part_chars)` | one part per piece; each waits for a later batch than the previous (`new_batch`) |
-| `group_call(members, page, ctap, channel)` | one CTAP pointer message per member, sorted by when their batches come up on `channel`; then the text to the CTA with no IA |
+| `group_call(members, page, ctap=None)` | no parts yet: a `Group` (members, text, the CTAP asked for); the controller builds the pointers and the text when the call starts |
 | `remote_programming(address, number, what, function, …)` | one part, header + AIF |
 | `retransmit_number(address, number)` | one part, header only |
 
-**`Controller(net, channel)`** holds a `stream`: a deque of message codewords waiting to go out. For every batch
-(`build_batch`):
-1. Walk the pending calls. A part whose batch is this batch gets its initial address into this batch's address
-   partition, and its codewords (wrapped in delimiters) are appended to the stream.
-   - A part is held back while the stream ahead of it is longer than `MAX_BACKLOG` (1500 codewords, about 9 s), so its
-     message still starts within the 12 s the receiver waits.
-   - A call is done when all its parts are queued; `pending(label)` tells whether a call is still waiting.
-2. Size the partitions (I, J, K), write PR, SYN, SI (setting ETI when a roaming receiver's IA is in this batch), SSI,
-   the sorted initial addresses and the APTs.
-3. Fill the message partition from the head of the stream, then with delimiters. Whatever doesn't fit stays in the
-   stream and opens the next batch's message partition: that is §10.5 continuation.
+**`Controller(net, channel, group_same_batch=False)`** fills every batch from the calls waiting (`build_batch`):
+1. **The rest** of a message that runs on from the batch before goes first, with no delimiter before it (§10.5).
+   Meanwhile its receiver gets nothing else.
+2. **Group calls under way**, the older first. A call starts in the batch of its first member (the member after the
+   widest gap between their batches, so they span the fewest), when a CTAP is free and no member is in another
+   call; a call whose members span so many batches that the text could not begin within 15 batches of the first
+   initial address is dropped with a log line (§10.8.2). Then, member by member: the initial address alone in its
+   own batch; the pointer (AIT 111) in a later batch (§10.3: the member searches "in subsequent batches"; with
+   `group_same_batch` in the same batch, -5 Fig.16); after the last pointer, in a later batch, the text to the CTA
+   with number 0. Until the text is out the members get no other message. The CTAP is free again from the 16th
+   batch after the last member's initial address (§10.8.2).
+3. **The other calls**, in the order they came: the next part of a call whose receiver's batch this is (a long
+   message's next part only in a later batch than its last). One that does not fit whole steps aside.
+4. **One run-on:** a message that did not fit may run on into the next batches if it has the highest local address
+   of the batch, so that it is the batch's last message, and its header fits. Not while a group call has entries to
+   come (its rest could push them past their deadlines), except the call's own text.
+5. The messages go in **ascending order of local address** (a receiver searching stops at a higher address: a NEC
+   PA3E6-1A missed its message behind a higher one); the initial addresses highest first (§5.4). A batch with
+   message words but no initial address gets a **PAD**, eighteen ones (-5 §7.1.2, Fig.4). ETI is set when a
+   roaming receiver's initial address is in the batch.
 
-`events` records what was scheduled when (seconds since the controller started). `tools/kobby_tx.py -v` prints it.
-**Use one controller per channel**: channels have different batch orders, so their streams differ.
+`events` records what was done when (seconds since the controller started). `tools/kobby_tx.py -v` prints it.
+`pending(label)` tells whether a call is still waiting or under way. **Use one controller per channel**: channels
+have different batch orders.
 
 ### `ermes/traffic.py`
 - **`Templates`:** `parse(text)` or `load(path)` reads the template format. `check()` expands every line several
@@ -241,7 +251,7 @@ NEC_ROM=/path/to/ERM1BV3.ROM python3 -m unittest discover -s tests   # also chec
 | Suite | Covers |
 |---|---|
 | `test_ermes.py` | BCH spec vectors and error correction, character sets, framing (lengths, APT counts, SI, SSI, channel shifts), timing, loopback through the modulator and receiver with noise and frequency offset, 16-channel output, phase continuity |
-| `test_pnc.py` | the controller: equivalence with the stateless builder, continuation across batches and subsequences, shared batches, long messages (alpha, numeric, data, the spec's link-counter example), group calls and their 12 s limit, roaming and ETI, character sets, remote programming, backlog handling |
+| `test_pnc.py` | the controller: equivalence with the stateless builder, continuation across batches and subsequences, shared batches, long messages (alpha, numeric, data, the spec's link-counter example), group calls and their 12 s limit, roaming and ETI, character sets, remote programming, a long run-on ahead of others; batch filling: ascending order, run-on only as the highest, group stages in later batches, the text last, CTAP reuse, a group too spread out, the PAD |
 | `test_web.py` | the web console: API requests driven through the modem and the receiver (network and SSI changes, the shifted clock, remote programming, background traffic never waking your receivers, random pages arriving with fresh numbers), request validation, the HTTP guards and token, the traffic generator, the templates (placeholders, checks, preview, saving) |
 | `test_serve.py` | `kobby_tx.py serve` with simulated traffic, through the modem and the receiver: random pages arriving with fresh numbers, a typed page, background pages never waking your receivers; quiet by default; option checks |
 | `test_necpager.py` | ROM-map parsing from a sample in NEC's format, field encoding, write-area checks, checksum, the cipher, and the serial protocol against `FakePager` (read, edit, write, verify, wrong model, pager off) |

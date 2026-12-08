@@ -13,6 +13,17 @@
 - **Receiver:** long messages in the edition 1 form are assembled; a part whose link counter does not continue the
   one before marks the message incomplete. The edition is taken from the SSI (type 0010 seen = edition 2).
 - Docs: the two editions in [docs/ERMES.md](docs/ERMES.md#two-editions); RESEARCH.md: what the NEC PA3E6-1A did.
+- **The controller fills each batch** instead of pouring a stream of codewords through the batches:
+  - the rest of a message running on first, then the group calls under way, then the other calls in order; a call
+    that does not fit steps aside for the ones behind it;
+  - messages in ascending order of local address; a message runs on only as the highest of its batch (a NEC
+    PA3E6-1A missed its message behind a higher one);
+  - group calls: the pointers in later batches than the initial addresses (§10.3; `--group-same-batch` for the
+    former way), the text after the last pointer and by the 15th batch after the first initial address (§10.8.2),
+    the members get no other message meanwhile; the controller chooses a free CTAP and frees it 16 batches after the
+    last initial address; a call whose members are spread too far apart is dropped with a log line;
+  - a PAD (eighteen ones) in a batch with message words but no initial address.
+- A numeric page with no digits: a note, then sent as before (the header only).
 
 ## v0.6.0 (2026-12-07)
 - **Confirmed on the pager:** the web console on air, and random pages from both the console and `serve`.

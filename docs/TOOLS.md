@@ -44,6 +44,7 @@ Without `--hackrf` or `--out`, every command is a **dry run** that prints what i
 | `--network-version MAIN.SUB` | none | (ed.2) run an edition 2 network with this I1 version, e.g. `2.1`; allows the options marked (ed.2). Without it the network is edition 1 ([ERMES.md](ERMES.md#two-editions)) |
 | `--ssi` | time | `time` alternates time/date, one type per subsequence; (ed.2) `spec` rotates SSIT 0-12 batch by batch |
 | `--eti`, `--bai` | off | set these SI flags in every batch |
+| `--group-same-batch` | off | group calls: each member's pointer in the batch of its initial address (ETS 300 133-5 Fig.16); by default in a later batch (§10.3) |
 | `-v` | | print every scheduling event (which batch carried what) |
 
 ### Message options (`page`, `sweep`)

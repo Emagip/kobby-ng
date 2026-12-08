@@ -291,16 +291,33 @@ The spec's example: an urgent alphanumeric message (alert 4) of 10 000 bits in t
 
 ### 7.3 Group calls: common temporary addresses (§10.3)
 One text to many receivers, sent once:
-1. Each member gets its initial address in its own batch, as usual.
-2. Each member then gets a two-codeword message to its own local address with AIT = 111 and a **pointer** (AIN, 0-15).
-   It builds the **common temporary address (CTA)** = eighteen 1 bits + the 4-bit pointer.
+1. Each member gets its initial address in its own batch, as usual, and "start[s] searching for its local address in
+   subsequent batches".
+2. Each member then gets a two-codeword message to its own local address with AIT = 111 and a **pointer** (AIN, 0-15),
+   in a later batch (Fig.21 shows them in later batches; the receiver test figure of ETS 300 133-5, Fig.16, has the
+   pointer in the same batch: `--group-same-batch`). The member builds the **common temporary address (CTA)** =
+   eighteen 1 bits + the 4-bit pointer.
 3. The text is sent once, addressed to the CTA, with message number 0. Each member files it under the number it got in
    step 2.
 
-The text must start within 12 s of the first member's initial address, and a pointer should not be reused within 12 s
-of its previous group's last member.
+A member searches for 12 s from the start of the batch with its initial address (§10.8.2): a message for it, its
+pointer and the text, must begin in one of the 15 batches after that batch. A pointer is free for another group from
+the 16th batch after its previous group's last initial address. kobby-ng starts a call only when the text can begin by
+then, and drops one whose members' batches are spread too far apart (send it as two calls).
 
-*Tested on a Kobby:* a group call to both of its addresses arrived once, filed under the second address.
+The text to the CTA has the highest address there is, so it is the last message of its batch.
+
+*Tested on a Kobby:* a group call to both of its addresses arrived once, filed under the second address (with the
+pointers in the batch of the initial addresses, before the change to later batches).
+
+### Messages in a batch: the order
+The standard sets no order for the messages of a batch (§5.5), but a receiver looking for its message stops when it
+meets a message to a higher local address than its own: a NEC PA3E6-1A missed its message behind a higher one and
+found it behind lower ones. kobby-ng sends them in ascending order of local address, so a message that runs on into the
+next batches (§10.5) has to be the highest of its batch. One that would run on behind a higher one waits for its
+receiver's next batch, and the others go first. A batch that carries message words but no initial address (the rest of
+a long message, a group text) gets a PAD, an initial address of eighteen ones, as in the receiver tests (ETS 300 133-5
+§7.1.2, Fig.4): some receivers and decoders skip the message partition of a batch with no initial address.
 
 ### 7.4 Roaming (external) receivers (§5.5.2, §9.4)
 A receiver outside its home network is addressed with the external bit set, and the header is followed by its

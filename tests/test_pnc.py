@@ -160,10 +160,104 @@ class TestController(unittest.TestCase):
         b = on_air(ctrl, 6)
         msgs = rx.messages(b)
         self.assertEqual([m.text for m in msgs], [TEXT * 4, "after"])
-        # its initial address waited until the stream ahead of it was short enough (10.8.1)
+        # its initial address waited while the long message ran on (10.5: the rest first); the
+        # batch with the rest alone carries a PAD (eighteen ones) in its address partition
         first_p = [x for x in b if x.letter == "P"][0]
-        self.assertEqual(first_p.initial_addresses, [])
+        self.assertEqual(first_p.initial_addresses, [pnc.PAD])
         self.assertFalse([e for e in ctrl.events if e.text.startswith("warning")])
+
+
+class TestBatchFilling(unittest.TestCase):
+    """The order in a batch, run-on, group call stages and CTAPs (pnc module docstring)."""
+
+    def setUp(self):
+        self.net = P.Network(operator=3)
+
+    def test_ascending_order_and_runon_last(self):
+        ctrl = pnc.Controller(self.net)
+        high, low, mid = 0x20000E, 0x00000E, 0x10000E  # all batch O
+        ctrl.submit(pnc.individual(P.Page(high, "higher, first in", number=1)))
+        ctrl.submit(pnc.individual(P.Page(mid, TEXT[:1000], number=1)))  # too long for the batch
+        ctrl.submit(pnc.individual(P.Page(low, "lower, last in", number=1)))
+        b = on_air(ctrl, 3)
+        batch_o = [x for x in b if x.letter == "O"][0]
+        # the long one may not run on behind a higher address: it steps aside, the others go
+        self.assertEqual([m.address for m in batch_o.messages], [low, high])
+        msgs = rx.messages(b)
+        self.assertEqual(sorted((m.address, m.text) for m in msgs),
+                         sorted([(low, "lower, last in"), (high, "higher, first in"), (mid, TEXT[:1000])]))
+        # in its next O batch it is alone and runs on
+        o2 = [x for x in b if x.letter == "O"][1]
+        self.assertEqual([m.address for m in o2.messages], [mid])
+
+    def test_runon_when_highest(self):
+        ctrl = pnc.Controller(self.net)
+        ctrl.submit(pnc.individual(P.Page(0x00000E, "low", number=1)))
+        ctrl.submit(pnc.individual(P.Page(0x30000E, TEXT[:1000], number=1)))
+        b = on_air(ctrl, 2)
+        batch_o = [x for x in b if x.letter == "O"][0]
+        self.assertEqual(batch_o.initial_addresses, [0x30000, 0x00000])
+        self.assertEqual(sorted(m.text for m in rx.messages(b)), sorted(["low", TEXT[:1000]]))
+
+    def test_group_stages(self):
+        ctrl = pnc.Controller(self.net)
+        ctrl.submit(pnc.group_call([(A1, 8, None), (A2, 9, None)], P.Page(0, "group hello")))
+        b = on_air(ctrl, 3)
+        ia_batch = {a: next(k for k, x in enumerate(b) if a >> 4 in x.initial_addresses) for a in (A1, A2)}
+        ptr_batch = {m.address: k for k, x in enumerate(b) for m in x.messages if m.ctap is not None}
+        text_batch = next(k for k, x in enumerate(b) for m in x.messages if m.address >> 4 == P.GROUP_INITIAL_ADDRESS)
+        for a in (A1, A2):
+            self.assertGreater(ptr_batch[a], ia_batch[a])  # 10.3: in subsequent batches
+        self.assertGreater(text_batch, max(ptr_batch.values()))
+        self.assertLess(text_batch - min(ia_batch.values()), pnc.SEARCH_BATCHES)  # 10.8.2
+        calls = rx.resolve_group_calls(rx.messages(b))
+        self.assertEqual(sorted(zip(*calls[0][:2])), sorted([(A1, 8), (A2, 9)]))
+
+    def test_numbers_in_order_per_receiver(self):
+        # a page, a group call and a long message to one receiver, numbered 1, 2, 3 as they
+        # came: they go on air in that order, whatever fits first
+        ctrl = pnc.Controller(self.net)
+        ctrl.submit(pnc.individual(P.Page(A1, TEXT[:1000], number=1)))
+        ctrl.submit(pnc.group_call([(A1, 2, None), (A2, 5, None)], P.Page(0, "group")))
+        ctrl.submit(pnc.individual(P.Page(A1, "short", number=3)))
+        msgs = [m for m in rx.messages(on_air(ctrl, 5)) if m.address == A1]
+        self.assertEqual([m.number for m in msgs], [1, 2, 3])
+
+    def test_group_same_batch_option(self):
+        ctrl = pnc.Controller(self.net, group_same_batch=True)
+        ctrl.submit(pnc.group_call([(A1, 8, None)], P.Page(0, "fig16")))
+        b = on_air(ctrl, 2)
+        k = next(k for k, x in enumerate(b) if A1 >> 4 in x.initial_addresses)
+        self.assertEqual([m.ctap for m in b[k].messages if m.address == A1], [0])
+
+    def test_text_last_in_its_batch(self):
+        ctrl = pnc.Controller(self.net)
+        ctrl.submit(pnc.group_call([(A2, 1, None)], P.Page(0, "to the group")))
+        for n in range(8):  # pages in every batch, to receivers of all batches
+            ctrl.submit(pnc.individual(P.Page(0x100000 + n * 16 + 4 + n % 3, f"page {n}", number=1)))
+        for x in on_air(ctrl, 2):
+            addresses = [m.address for m in x.messages]
+            self.assertEqual(addresses, sorted(addresses))
+
+    def test_ctap_reuse(self):
+        # 17 calls at once: 16 CTAPs; the 17th waits until one is free again (10.8.2)
+        ctrl = pnc.Controller(self.net)
+        for n in range(17):
+            ctrl.submit(pnc.group_call([(0x010004 + (n << 8), 1, None)], P.Page(0, f"call {n}")))
+        on_air(ctrl, 4)
+        starts = [e for e in ctrl.events if e.text.startswith("start:")]
+        frees = [e for e in ctrl.events if e.text.startswith("done:") and "CTAP" in e.text]
+        self.assertEqual(len(starts), 17)
+        self.assertGreaterEqual(starts[16].time, frees[0].time)
+
+    def test_group_too_spread(self):
+        ctrl = pnc.Controller(self.net)
+        # one member in every batch: 16 batches whatever the start, the text can't be by +15
+        members = [(0x000010 + b, 1, None) for b in range(16)]
+        ctrl.submit(pnc.group_call(members, P.Page(0, "everyone")))
+        on_air(ctrl, 1)
+        self.assertTrue([e for e in ctrl.events if e.text.startswith("dropped:")])
+        self.assertTrue(ctrl.idle)
 
 
 if __name__ == "__main__":
