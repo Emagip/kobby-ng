@@ -13,7 +13,7 @@ itself is explained in [docs/ERMES.md](docs/ERMES.md).
 | Label | Format | Meaning |
 |---|---|---|
 | Red/white sticker | 6 hex digits + `*` | a 22-bit local address in hex |
-| Engraved label | `C` + 6 decimal digits + 1 hex digit | the same address: initial address in decimal, then the batch |
+| Engraved label | `C` + 6 decimal digits + 1 hex digit | the same address: initial address in decimal, then the batch (read from one unit; not NEC's TOKYO HEX, the address × 4, which has 6 hex digits: see [ERMES.md](docs/ERMES.md#writing-an-address-down)) |
 | Barcode | 8 digits + 2 characters | probably the serial number |
 | Small inner sticker | `68` | matches NEC's default receive-inhibition codes HED/INH (0x68) |
 

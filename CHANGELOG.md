@@ -24,6 +24,9 @@
     last initial address; a call whose members are spread too far apart is dropped with a log line;
   - a PAD (eighteen ones) in a batch with message words but no initial address.
 - A numeric page with no digits: a note, then sent as before (the header only).
+- **Addresses:** NEC's TOKYO HEX (the local address × 4) is accepted as `nec-C63900` wherever an address is given;
+  `info` shows hex, decimal, TOKYO HEX and the 35-bit RIC; an initial address of eighteen ones (the group initial
+  address) is refused as a receiver's. Docs: "Writing an address down" in docs/ERMES.md.
 
 ## v0.6.0 (2026-12-07)
 - **Confirmed on the pager:** the web console on air, and random pages from both the console and `serve`.

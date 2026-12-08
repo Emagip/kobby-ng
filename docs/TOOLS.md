@@ -27,7 +27,7 @@ Without `--hackrf` or `--out`, every command is a **dry run** that prints what i
 ### Commands
 | Command | What it does |
 |---|---|
-| `info --address A` | how the address is paged: initial address, batch, slot and timing on each channel, the minutes every battery-saving setting watches, how much text fits in one batch |
+| `info --address A` | how the address is paged: the address in hex, decimal and NEC's TOKYO HEX, the 35-bit RIC, initial address, batch, slot and timing on each channel, the minutes every battery-saving setting watches, how much text fits in one batch. `A` everywhere: `0x318E40`, `3247680` or `nec-C63900` (TOKYO HEX, the local address × 4; see [ERMES.md](ERMES.md#writing-an-address-down)) |
 | `page --address A --text T` | send one call. After `--lead` seconds of network-only signal, the call is sent every subsequence (12 s) until `--duration` ends. A message longer than one batch is sent once (`--repeat` overrides) |
 | `sweep --address A --operators 0-7 [--pas 0-63]` | try network codes one after another; each page's text names the code it used (`OP3 PA0`) |
 | `serve` | transmit continuously and take pages from stdin and/or a TCP port while on air; optionally background traffic (`--traffic`) and random pages to your receivers (`--random`) |

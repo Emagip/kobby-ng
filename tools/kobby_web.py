@@ -81,7 +81,7 @@ def home_of(value):
 
 
 def target_of(data: dict) -> T.Target:
-    target = T.Target(number(data.get("address"), "address"), float(data.get("rate", 6)),
+    target = T.Target(P.parse_address(data.get("address")), float(data.get("rate", 6)),
                       {k: float(v) for k, v in (data.get("mix") or {"numeric": 1, "alpha": 3}).items()},
                       float(data.get("urgent_share", 0)), bool(data.get("enabled", True)))
     target.validate()
@@ -188,11 +188,9 @@ class Station:
 
     def page(self, data: dict, kind: str = None) -> dict:
         data = dict(data)
-        address = number(data.get("address"), "address")
-        if not 0 <= address <= 0x3FFFFF:
-            raise ValueError("address: 22 bits, 0..0x3FFFFF")
+        address = P.parse_address(data.get("address"))
         data["address"] = address
-        group = [number(a, "group") for a in data.get("group") or []]
+        group = [P.parse_address(a) for a in data.get("group") or []]
         data["group"] = group
         if data.get("home"):
             data["home"] = list(home_of(data["home"]))
@@ -214,7 +212,7 @@ class Station:
     def remote(self, data: dict) -> dict:
         if data.get("confirm") is not True:
             raise ValueError("remote programming changes what the pager stores: send \"confirm\": true")
-        address = number(data.get("address"), "address")
+        address = P.parse_address(data.get("address"))
         values = {k: number(data[k], k) for k in ("ia", "set_pa", "set_operator", "sm", "nl", "zone", "country")
                   if data.get(k) not in (None, "")}
         values.setdefault("zone", self.net.zone)
@@ -227,7 +225,7 @@ class Station:
         return self._queue(job, "remote", [address], data.get("repeats", self.repeats), job.text)
 
     def latest(self, data: dict) -> dict:
-        address = number(data.get("address"), "address")
+        address = P.parse_address(data.get("address"))
         with self.lock:
             n = number(data["number"], "number") if data.get("number") not in (None, "") \
                 else self.numbering.state.get(f"{address:06X}", 1)

@@ -196,6 +196,23 @@ class TestLoopback(unittest.TestCase):
         self.assertLess(step.max(), 2 * np.pi * 6000 / 200e3)
 
 
+class TestAddresses(unittest.TestCase):
+    def test_forms(self):
+        for text in ("0x318E40", "3247680", "nec-C63900", "NEC-c63900", 0x318E40):
+            self.assertEqual(P.parse_address(text), 0x318E40, text)
+        self.assertEqual(P.address_text(0x318E40), "0x318E40 (NEC C63900), batch A")
+
+    def test_refused(self):
+        for bad in ("0x400000", "-1", "zz", "nec-C63901", "nec-1000000", "0x3FFFF5"):
+            with self.assertRaises(ValueError, msg=bad):
+                P.parse_address(bad)
+        self.assertEqual(P.parse_address("0x3FFFF5", group_ok=True), 0x3FFFF5)  # a CTA
+
+    def test_ric(self):
+        # 3.1 Fig.1: zone 3, country 7, operator 3 | initial address 18, batch 4
+        self.assertEqual(P.ric_bits(2, 1, 2, 0x318E40), "010 0000001 010 110001100011100100 0000")
+
+
 class TestEditions(unittest.TestCase):
     """Edition 1 (1992) is the default; the edition 2 (1997) forms need a network version."""
 

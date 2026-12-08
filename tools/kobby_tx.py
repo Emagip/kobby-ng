@@ -524,7 +524,7 @@ def parse_request(line: str, args, numbering) -> Job:
     req.lsb_chars, req.part_chars, req.repeat = False, 300, False
     if line.startswith("{"):
         data = json.loads(line)
-        address = int(str(data["address"]), 0)
+        address = P.parse_address(data["address"])
         text = data.get("text", "")
         category = data.get("category", "alpha")
         if category not in P.CATEGORIES:
@@ -534,7 +534,7 @@ def parse_request(line: str, args, numbering) -> Job:
         req.alert = int(data.get("alert", 0))
         req.long = bool(data.get("long", False))
         req.no_number = bool(data.get("no_number", False))
-        req.group = [int(str(a), 0) for a in data.get("group", [])] or None
+        req.group = [P.parse_address(a) for a in data.get("group", [])] or None
         req.home = tuple(data["home"]) if data.get("home") else None
         req.charset = data.get("charset")
         req.lsb_chars = bool(data.get("lsb_chars", False))
@@ -543,7 +543,7 @@ def parse_request(line: str, args, numbering) -> Job:
             numbering = Numbering(int(data["number"]))
     else:
         head, _, text = line.partition(" ")
-        address = int(head, 0)
+        address = P.parse_address(head)
     return call_job(req, numbering, text=text, address=address)
 
 
@@ -557,7 +557,7 @@ def random_target(text: str) -> T.Target:
     """ADDRESS[:RATE] for --random, RATE in pages per hour."""
     address, _, rate = text.partition(":")
     try:
-        target = T.Target(int_auto(address), float(rate) if rate else 6.0)
+        target = T.Target(P.parse_address(address), float(rate) if rate else 6.0)
         target.validate()
     except ValueError as e:
         raise argparse.ArgumentTypeError(str(e))
@@ -720,9 +720,12 @@ def channel_text(channels) -> str:
 def cmd_info(args):
     a = args.address
     ia, batch = a >> 4, a & 0xF
-    print(f"local address   0x{a:06X} ({a:022b})")
+    print(f"local address   0x{a:06X} = {a} ({a:022b})")
+    print(f"NEC TOKYO HEX   {a << 2:06X} (the local address x 4, as NEC's programming software can show it)")
     print(f"initial address {ia} (0x{ia:05X})")
     print(f"batch           {P.BATCH_LETTERS[batch]} ({batch})")
+    print(f"RIC (35 bits)   {P.ric_bits(args.zone, args.country, args.operator, a)}  (zone, country, operator, "
+          "initial address, batch)")
     for ch in args.channels:
         slot = P.slot_of_batch(ch, batch)
         print(f"channel {ch:2d}      {P.channel_frequency(ch) / 1e6:.4f} MHz, batch {P.BATCH_LETTERS[batch]} "
@@ -734,8 +737,16 @@ def cmd_info(args):
     print(f"network         zone {args.zone}, country {args.country:02d}, operator {args.operator}, PA {args.pa}, FSI {args.fsi}")
 
 
+def address_arg(text: str) -> int:
+    """--address: a local address (0x318E40, 3247680) or NEC's TOKYO HEX (nec-C63900)."""
+    try:
+        return P.parse_address(text)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e))
+
+
 def address_list(text: str) -> list:
-    return [int(a, 0) for a in text.split(",") if a]
+    return [address_arg(a) for a in text.split(",") if a]
 
 
 def home_network(text: str) -> tuple:
@@ -760,7 +771,8 @@ def network_version(text: str) -> tuple:
 
 def add_common(p, address=True):
     if address:
-        p.add_argument("--address", type=int_auto, required=True, help="22-bit local address, e.g. 0x123456")
+        p.add_argument("--address", type=address_arg, required=True,
+                       help="22-bit local address, e.g. 0x123456 or 1193046, or NEC's TOKYO HEX (x 4): nec-48D158")
     p.add_argument("-v", "--verbose", action="store_true", help="print every scheduling event")
     g = p.add_argument_group("network")
     g.add_argument("--zone", type=int, default=2, help="E.212 zone digit (France: 2)")

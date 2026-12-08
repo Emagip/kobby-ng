@@ -219,6 +219,50 @@ class Page:
         return self.home is not None
 
 
+NEC_PREFIX = "nec-"
+
+
+def parse_address(text, group_ok: bool = False) -> int:
+    """A receiver's 22-bit local address as people write it:
+        0x318E40 / 3247680       the local address, hex (0x) or decimal
+        nec-C63900               NEC's "TOKYO HEX": the local address x 4 in 6 hex digits, as NEC's
+                                 programming software can show it (C63900 = 0x318E40, NEC's default)
+    An initial address of eighteen ones (0x3FFFF0-0x3FFFFF) is the group initial address: with a
+    CTAP pointer it makes a common temporary address (10.3), and a PAD uses it; nobody's own
+    (refused unless group_ok)."""
+    if isinstance(text, int) and not isinstance(text, bool):
+        value = text
+    else:
+        s = str(text).strip()
+        try:
+            if s.lower().startswith(NEC_PREFIX):
+                tokyo = int(s[len(NEC_PREFIX):], 16)
+                if tokyo % 4 or not 0 <= tokyo <= 0xFFFFFC:
+                    raise ValueError
+                value = tokyo >> 2
+            else:
+                value = int(s, 0)
+        except ValueError:
+            raise ValueError(f"address {s!r}: a 22-bit local address (0x318E40 or 3247680) or NEC's TOKYO HEX, the "
+                             "local address x 4 (nec-C63900)") from None
+    if not 0 <= value < 1 << 22:
+        raise ValueError(f"address {text}: a local address has 22 bits, 0..0x3FFFFF")
+    if not group_ok and value >> 4 == GROUP_INITIAL_ADDRESS:
+        raise ValueError(f"address 0x{value:06X}: initial address of eighteen ones, the group initial address "
+                         "(10.3), not a receiver's")
+    return value
+
+
+def address_text(address: int) -> str:
+    """'0x318E40 (NEC C63900), batch A'"""
+    return f"0x{address:06X} (NEC {address << 2:06X}), batch {BATCH_LETTERS[address & 0xF]}"
+
+
+def ric_bits(zone: int, country: int, operator: int, address: int) -> str:
+    """The 35-bit radio identity code (3.1, Fig.1): zone 3, country 7, operator 3 | initial address 18, batch 4."""
+    return f"{zone:03b} {country:07b} {operator:03b} {address >> 4:018b} {address & 0xF:04b}"
+
+
 def opid(zone: int, country: int, operator: int) -> int:
     """13-bit operator identity: zone (3) + country (7) + operator (3)."""
     for name, value, top in (("zone", zone, 7), ("country", country, 127), ("operator", operator, 7)):

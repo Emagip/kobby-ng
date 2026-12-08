@@ -164,11 +164,43 @@ correctly as soon as it hears this transmitter, even if no message ever reaches 
 
 ## 5. Addressing: how a pager knows it's being called
 
-A receiver's identity, its **RIC**, is the OPID plus a **22-bit local address**. The local address splits into:
+A receiver's identity, its **RIC** (radio identity code), is the OPID plus a **22-bit local address**. The local address
+splits into:
 
 ```
 local address (22 bits) = initial address (18 bits) | batch (4 bits)
 ```
+
+The whole RIC is 35 bits (§3.1, Figure 1):
+
+| | Zone | Country | Operator | Initial address | Batch |
+|---|---|---|---|---|---|
+| Bits | 3 | 7 | 3 | 18 | 4 |
+| 2-1-2, local address 0x318E40 | `010` | `0000001` | `010` | `110001100011100100` | `0000` |
+
+`kobby_tx.py info` prints it for any address and network.
+
+### Writing an address down
+One local address, several spellings:
+
+| Form | 0x318E40 (NEC's default address) | Where it is used |
+|---|---|---|
+| hex | `0x318E40` | the standard's bit fields; the -1B's red sticker (6 hex digits and `*`) |
+| decimal | `3247680` | |
+| NEC "TOKYO HEX": the local address × 4, 6 hex digits | `C63900` | NEC's programming software can show ADDRESS1 this way ([codeplug](NEC_PA3E6-1B_CODEPLUG.md)) |
+| initial address + batch | 202980 (0x318E4), batch A | what goes on air: the IA codeword in batch A's address partition |
+
+`kobby_tx.py` takes the first three (`--address 0x318E40`, `3247680` or `nec-C63900`), and so do `serve`, the JSON
+API and the web console. The leading `C` of `C63900` is only the first hex digit: every address from 0x300000 up
+starts with C to F in TOKYO HEX.
+
+The engraved label of the -1B tested here reads `C` + 6 decimal digits + 1 hex digit, read in RESEARCH.md as the initial
+address in decimal and the batch (0x318E40 would read `C2029800`). That is 8 characters, so it can't be TOKYO HEX
+(6). One more label next to its programmed or sticker address would confirm the reading.
+
+**Not a receiver's:** an initial address of eighteen ones, local addresses 0x3FFFF0-0x3FFFFF. It is the group initial
+address: with a 4-bit CTAP pointer it makes the common temporary address of a group call (§10.3), and the PAD in an
+empty address partition uses it. `kobby_tx.py` refuses it as `--address`.
 
 Calling a receiver takes two steps (§10.2):
 
