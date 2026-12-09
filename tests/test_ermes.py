@@ -196,5 +196,57 @@ class TestLoopback(unittest.TestCase):
         self.assertLess(step.max(), 2 * np.pi * 6000 / 200e3)
 
 
+class TestAddresses(unittest.TestCase):
+    def test_forms(self):
+        for text in ("0x318E40", "3247680", "nec-C63900", "NEC-c63900", 0x318E40):
+            self.assertEqual(P.parse_address(text), 0x318E40, text)
+        self.assertEqual(P.address_text(0x318E40), "0x318E40 (NEC C63900), batch A")
+
+    def test_refused(self):
+        for bad in ("0x400000", "-1", "zz", "nec-C63901", "nec-1000000", "0x3FFFF5"):
+            with self.assertRaises(ValueError, msg=bad):
+                P.parse_address(bad)
+        self.assertEqual(P.parse_address("0x3FFFF5", group_ok=True), 0x3FFFF5)  # a CTA
+
+    def test_ric(self):
+        # 3.1 Fig.1: zone 3, country 7, operator 3 | initial address 18, batch 4
+        self.assertEqual(P.ric_bits(2, 1, 2, 0x318E40), "010 0000001 010 110001100011100100 0000")
+
+
+class TestEditions(unittest.TestCase):
+    """Edition 1 (1992) is the default; the edition 2 (1997) forms need a network version."""
+
+    def test_network(self):
+        P.Network().validate()  # edition 1, SSI 'time'
+        self.assertEqual(P.Network().edition, 1)
+        with self.assertRaises(ValueError):
+            P.Network(ssi_mode="spec").validate()  # the 13-type cycle carries 0010
+        with self.assertRaises(ValueError):
+            P.Network(ssi_mode="spec", ssi_types=(0, 2)).validate()
+        P.Network(ssi_mode="spec", ssi_types=(0, 1)).validate()
+        net = P.Network(ssi_mode="spec", ivr1=(2, 1))
+        net.validate()
+        self.assertEqual(net.edition, 2)
+        self.assertEqual(P.supplementary_information(net, 2, WHEN), 2 << 14 | 2 << 7 | 1)
+
+    def test_pages(self):
+        for bad in (dict(charset=5), dict(number=0)):
+            with self.assertRaises(ValueError, msg=bad):
+                P.Page(KOBBY, "x", **bad).validate()
+            P.Page(KOBBY, "x", edition=2, **bad).validate()
+        P.Page(P.GROUP_INITIAL_ADDRESS << 4 | 3, "x", number=0).validate()  # a group text: 0 in both
+        for bad in (dict(charset=5, category="numeric", text="1"), dict(charset=3), dict(charset=31)):
+            with self.assertRaises(ValueError, msg=bad):
+                P.Page(KOBBY, **{"text": "x", "edition": 2, **bad}).validate()
+
+    def test_cyrillic(self):
+        text = "Привіт, Ґудзик! Їжак і Єнот 2026"
+        codes = charset.encode_alpha(text, 5)
+        self.assertEqual(charset.decode_alpha(codes, 5), text)
+        # Table B.13: П 0x4F, р 0x70, Ґ 0x14, Ї 0x17, Є 0x16, і 0x19
+        self.assertEqual(codes[:2], [0x4F, 0x70])
+        self.assertEqual([codes[text.index(c)] for c in "ҐЇЄі"], [0x14, 0x17, 0x16, 0x19])
+
+
 if __name__ == "__main__":
     unittest.main()

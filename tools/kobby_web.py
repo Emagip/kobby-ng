@@ -55,6 +55,10 @@ USER_TEMPLATES = TX.USER_TEMPLATES
 SSIT_NAMES = {0: "zone / hour / day", 1: "weekday / month / year", 2: "I1 version"}
 
 
+def edition_text(net) -> str:
+    return f"edition 2, I1 {net.ivr1[0]}.{net.ivr1[1]}" if net.ivr1 else "edition 1"
+
+
 def number(value, name="value") -> int:
     """An integer from JSON: a number, or a string like '0x123456', '42' or '0b11111'."""
     if isinstance(value, bool):
@@ -77,7 +81,7 @@ def home_of(value):
 
 
 def target_of(data: dict) -> T.Target:
-    target = T.Target(number(data.get("address"), "address"), float(data.get("rate", 6)),
+    target = T.Target(P.parse_address(data.get("address")), float(data.get("rate", 6)),
                       {k: float(v) for k, v in (data.get("mix") or {"numeric": 1, "alpha": 3}).items()},
                       float(data.get("urgent_share", 0)), bool(data.get("enabled", True)))
     target.validate()
@@ -184,11 +188,9 @@ class Station:
 
     def page(self, data: dict, kind: str = None) -> dict:
         data = dict(data)
-        address = number(data.get("address"), "address")
-        if not 0 <= address <= 0x3FFFFF:
-            raise ValueError("address: 22 bits, 0..0x3FFFFF")
+        address = P.parse_address(data.get("address"))
         data["address"] = address
-        group = [number(a, "group") for a in data.get("group") or []]
+        group = [P.parse_address(a) for a in data.get("group") or []]
         data["group"] = group
         if data.get("home"):
             data["home"] = list(home_of(data["home"]))
@@ -201,14 +203,16 @@ class Station:
         if group and data.get("long"):
             raise ValueError("choose a group call or the long-message procedure")
         with self.lock:
-            job = TX.parse_request(json.dumps(data), self.args, self.numbering)
+            args = argparse.Namespace(**vars(self.args))
+            args.network_version = self.net.ivr1  # the edition of the network now on air
+            job = TX.parse_request(json.dumps(data), args, self.numbering)
         kind = kind or ("group call" if group else "long message" if data.get("long") else "page")
         return self._queue(job, kind, [address] + group, data.get("repeats", self.repeats))
 
     def remote(self, data: dict) -> dict:
         if data.get("confirm") is not True:
             raise ValueError("remote programming changes what the pager stores: send \"confirm\": true")
-        address = number(data.get("address"), "address")
+        address = P.parse_address(data.get("address"))
         values = {k: number(data[k], k) for k in ("ia", "set_pa", "set_operator", "sm", "nl", "zone", "country")
                   if data.get(k) not in (None, "")}
         values.setdefault("zone", self.net.zone)
@@ -221,7 +225,7 @@ class Station:
         return self._queue(job, "remote", [address], data.get("repeats", self.repeats), job.text)
 
     def latest(self, data: dict) -> dict:
-        address = number(data.get("address"), "address")
+        address = P.parse_address(data.get("address"))
         with self.lock:
             n = number(data["number"], "number") if data.get("number") not in (None, "") \
                 else self.numbering.state.get(f"{address:06X}", 1)
@@ -248,8 +252,11 @@ class Station:
             changes["ssi_fields"] = {number(k, "SSIT"): number(v, "SSI field")
                                      for k, v in (data["ssi_fields"] or {}).items() if v not in (None, "")}
         if "ivr1" in data:
-            main, sub = data["ivr1"] if not isinstance(data["ivr1"], str) else data["ivr1"].split(".")
-            changes["ivr1"] = (number(main, "ivr1"), number(sub, "ivr1"))
+            if data["ivr1"] in (None, "", []):
+                changes["ivr1"] = None  # an edition 1 network
+            else:
+                main, sub = data["ivr1"] if not isinstance(data["ivr1"], str) else data["ivr1"].split(".")
+                changes["ivr1"] = (number(main, "ivr1"), number(sub, "ivr1"))
         clock = None
         if data.get("clock_reset"):
             clock = 0
@@ -334,7 +341,7 @@ class Station:
         extra = f", SSI fields {self._fields_hex()}" if n.ssi_fields else ""
         clock = f", clock {self.clock_hours:+d} h" if self.clock_hours else ""
         return (f"zone {n.zone} country {n.country:02d} op {n.operator} PA {n.paging_area} FSI {n.fsi} "
-                f"ETI {n.eti} BAI {n.bai}, SSI {ssi}, I1 {n.ivr1[0]}.{n.ivr1[1]}{extra}{clock}")
+                f"ETI {n.eti} BAI {n.bai}, SSI {ssi}, {edition_text(n)}{extra}{clock}")
 
     def _fields_hex(self) -> dict:
         return {str(k): f"0x{v:04X}" for k, v in sorted(self.net.ssi_fields.items())}
@@ -351,7 +358,7 @@ class Station:
                             "meaning": "fixed (override)" if t in n.ssi_fields else SSIT_NAMES.get(t, "reserved: zero")})
         return {"zone": n.zone, "country": n.country, "operator": n.operator, "pa": n.paging_area, "fsi": n.fsi,
                 "eti": n.eti, "bai": n.bai, "ssi_mode": "custom" if n.ssi_types else n.ssi_mode,
-                "ssi_types": list(n.ssi_types), "ssi_fields": self._fields_hex(), "ivr1": list(n.ivr1),
+                "ssi_types": list(n.ssi_types), "ssi_fields": self._fields_hex(), "ivr1": list(n.ivr1) if n.ivr1 else None,
                 "clock_hours": self.clock_hours, "pager_time": local.strftime("%Y-%m-%d %H:%M"),
                 "ssi_preview": preview, "summary": self.describe_network()}
 

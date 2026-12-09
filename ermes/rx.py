@@ -173,7 +173,7 @@ def _decode_text(msg, data, lsb_first_chars, final=True):
             if lsb_first_chars:
                 bits = bits[::-1]
             codes.append(_word(bits))
-        msg.text = charset.decode_alpha(codes)
+        msg.text = charset.decode_alpha(codes, msg.charset)
         msg.data_bits = 7 * (codes.index(charset.EOM) if charset.EOM in codes else len(codes))
     elif cat == P.CATEGORIES["numeric"]:
         codes = [_word(data[i : i + 4]) for i in range(0, len(data) - 3, 4)]
@@ -368,9 +368,20 @@ def messages(batches) -> list:
     return [m for b in batches for m in b.messages]
 
 
-def assemble_long(msgs) -> list:
+def network_edition(batches) -> int:
+    """2 if the network sent its I1 version (SSIT 0010, edition 2 only), else 1."""
+    return 2 if any(b.ssit == 2 for b in batches) else 1
+
+
+def assemble_long(msgs, edition: int = 1) -> list:
     """Join long-message parts (same address and number) into one Message each, in
-    order of arrival. A message is complete when its link counters add up (10.4)."""
+    order of arrival. A message is complete when its link counters add up (10.4).
+
+    Edition 2 marks the first part (AIT 000 / 110): an AIT 001 part with nothing before it is
+    the rest of a message whose start was missed. Edition 1 sends AIT 001 in every part (-4
+    ed.1 6.5.1.2.1 p.18): a part that opens a message is taken as its first (`edition`: see
+    network_edition()). A part whose link counter does not continue the one before starts a
+    new message, and what came before it is incomplete."""
     out, open_parts = [], {}
     for m in msgs:
         if m.ait not in (P.AIT_LONG_FIRST, P.AIT_LONG_NEXT, P.AIT_LONG_FIRST_CHARSET, P.AIT_LONG_NEXT_CHARSET):
@@ -378,12 +389,21 @@ def assemble_long(msgs) -> list:
             continue
         key = (m.address, m.number)
         first = m.ait in (P.AIT_LONG_FIRST, P.AIT_LONG_FIRST_CHARSET)
-        if first or key not in open_parts:
+        state = open_parts.get(key)
+        broken = state is not None and not first and m.link_counter != state["left"]
+        if broken:
+            state["msg"].ain = None  # a part is missing: what came so far is incomplete
+            del open_parts[key]
+            state = None
+        if first or state is None:
+            # edition 1: a part that opens a message is its first, unless it follows a broken one
+            edition1 = edition < 2 and m.ait == P.AIT_LONG_NEXT and not broken
             open_parts[key] = {"msg": Message(m.address, m.number, m.external, 1, m.vif, m.category, "",
                                               opid=m.opid, charset=m.charset, urgent=m.urgent, alert=m.alert,
                                               link_counter=m.link_counter, batch=m.batch, ait=m.ait),
-                               "complete_start": first}
+                               "complete_start": first or edition1, "left": m.link_counter}
             out.append(open_parts[key]["msg"])
+        open_parts[key]["left"] -= m.data_bits
         whole = open_parts[key]["msg"]
         whole.text += m.text
         whole.data_bits += m.data_bits

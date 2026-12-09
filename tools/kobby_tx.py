@@ -121,9 +121,14 @@ def network_from(args, operator=None, paging_area=None) -> P.Network:
         eti=int(args.eti),
         bai=int(args.bai),
         ssi_mode=args.ssi,
+        ivr1=getattr(args, "network_version", None),
     )
     net.validate()
     return net
+
+
+def edition_of(args) -> int:
+    return 2 if getattr(args, "network_version", None) else 1
 
 
 def category_of(args) -> str:
@@ -141,6 +146,7 @@ def page_from(args, address, text, number) -> P.Page:
         lsb_first_chars=args.lsb_chars,
         home=getattr(args, "home", None),
         charset=getattr(args, "charset", None),
+        edition=edition_of(args),
     )
     page.validate()
     return page
@@ -162,12 +168,15 @@ def call_job(args, numbering, text=None, address=None) -> Job:
     address = args.address if address is None else address
     text = args.text if text is None else text
     page = page_from(args, address, text, numbering.next(address))
+    if page.category == "numeric" and not page.text:
+        # sent all the same: the header with no data words (the standard has no empty numeric message)
+        print(f"note: numeric page to {address:06X} with no digits: sent as the header only")
     if getattr(args, "group", None):
         members = [(page.address, page.number, page.home)]
         members += [(a, numbering.next(a), page.home) for a in args.group]
-        ctap = numbering.next_ctap()
-        key = f"group {'+'.join(f'{m[0]:06X}' for m in members)} CTAP {ctap}"
-        return Job(key, lambda ch: pnc.group_call(members, page, ctap, ch), text, not args.once,
+        # the controller chooses a free CTAP when the call starts (10.8.2)
+        key = f"group {'+'.join(f'{m[0]:06X}' for m in members)} #{page.number}"
+        return Job(key, lambda ch: pnc.group_call(members, page), text, not args.once,
                    tuple(m[0] for m in members))
     if getattr(args, "long", False):
         # sent once unless --repeat: a repeated long message only fills the pager's memory
@@ -418,7 +427,8 @@ def render(plan, args, sink, start_epoch, max_drain=100, clock=None, log=None):
     clock = clock or datetime.datetime.fromtimestamp
     log = log or (lambda text: print(text, flush=True))
     mod = make_modulator(args)
-    ctrls = {ch: pnc.Controller(P.Network(), ch) for ch in args.channels}
+    ctrls = {ch: pnc.Controller(P.Network(), ch, group_same_batch=getattr(args, "group_same_batch", False))
+             for ch in args.channels}
     sent = {ch: set() for ch in args.channels}
     shown = 0
     index, net = 0, None
@@ -514,7 +524,7 @@ def parse_request(line: str, args, numbering) -> Job:
     req.lsb_chars, req.part_chars, req.repeat = False, 300, False
     if line.startswith("{"):
         data = json.loads(line)
-        address = int(str(data["address"]), 0)
+        address = P.parse_address(data["address"])
         text = data.get("text", "")
         category = data.get("category", "alpha")
         if category not in P.CATEGORIES:
@@ -524,7 +534,7 @@ def parse_request(line: str, args, numbering) -> Job:
         req.alert = int(data.get("alert", 0))
         req.long = bool(data.get("long", False))
         req.no_number = bool(data.get("no_number", False))
-        req.group = [int(str(a), 0) for a in data.get("group", [])] or None
+        req.group = [P.parse_address(a) for a in data.get("group", [])] or None
         req.home = tuple(data["home"]) if data.get("home") else None
         req.charset = data.get("charset")
         req.lsb_chars = bool(data.get("lsb_chars", False))
@@ -533,7 +543,7 @@ def parse_request(line: str, args, numbering) -> Job:
             numbering = Numbering(int(data["number"]))
     else:
         head, _, text = line.partition(" ")
-        address = int(head, 0)
+        address = P.parse_address(head)
     return call_job(req, numbering, text=text, address=address)
 
 
@@ -547,7 +557,7 @@ def random_target(text: str) -> T.Target:
     """ADDRESS[:RATE] for --random, RATE in pages per hour."""
     address, _, rate = text.partition(":")
     try:
-        target = T.Target(int_auto(address), float(rate) if rate else 6.0)
+        target = T.Target(P.parse_address(address), float(rate) if rate else 6.0)
         target.validate()
     except ValueError as e:
         raise argparse.ArgumentTypeError(str(e))
@@ -710,9 +720,12 @@ def channel_text(channels) -> str:
 def cmd_info(args):
     a = args.address
     ia, batch = a >> 4, a & 0xF
-    print(f"local address   0x{a:06X} ({a:022b})")
+    print(f"local address   0x{a:06X} = {a} ({a:022b})")
+    print(f"NEC TOKYO HEX   {a << 2:06X} (the local address x 4, as NEC's programming software can show it)")
     print(f"initial address {ia} (0x{ia:05X})")
     print(f"batch           {P.BATCH_LETTERS[batch]} ({batch})")
+    print(f"RIC (35 bits)   {P.ric_bits(args.zone, args.country, args.operator, a)}  (zone, country, operator, "
+          "initial address, batch)")
     for ch in args.channels:
         slot = P.slot_of_batch(ch, batch)
         print(f"channel {ch:2d}      {P.channel_frequency(ch) / 1e6:.4f} MHz, batch {P.BATCH_LETTERS[batch]} "
@@ -724,8 +737,16 @@ def cmd_info(args):
     print(f"network         zone {args.zone}, country {args.country:02d}, operator {args.operator}, PA {args.pa}, FSI {args.fsi}")
 
 
+def address_arg(text: str) -> int:
+    """--address: a local address (0x318E40, 3247680) or NEC's TOKYO HEX (nec-C63900)."""
+    try:
+        return P.parse_address(text)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e))
+
+
 def address_list(text: str) -> list:
-    return [int(a, 0) for a in text.split(",") if a]
+    return [address_arg(a) for a in text.split(",") if a]
 
 
 def home_network(text: str) -> tuple:
@@ -736,9 +757,22 @@ def home_network(text: str) -> tuple:
     return parts
 
 
+def network_version(text: str) -> tuple:
+    """'2.1' or '02.01' -> (2, 1): the I1 version an edition 2 network sends in SSIT 0010."""
+    main, dot, sub = text.partition(".")
+    try:
+        version = (int(main), int(sub)) if dot else None
+    except ValueError:
+        version = None
+    if version is None or not all(0 <= v < 128 for v in version):
+        raise argparse.ArgumentTypeError("MAIN.SUB, each 0-127, e.g. 2.1")
+    return version
+
+
 def add_common(p, address=True):
     if address:
-        p.add_argument("--address", type=int_auto, required=True, help="22-bit local address, e.g. 0x123456")
+        p.add_argument("--address", type=address_arg, required=True,
+                       help="22-bit local address, e.g. 0x123456 or 1193046, or NEC's TOKYO HEX (x 4): nec-48D158")
     p.add_argument("-v", "--verbose", action="store_true", help="print every scheduling event")
     g = p.add_argument_group("network")
     g.add_argument("--zone", type=int, default=2, help="E.212 zone digit (France: 2)")
@@ -749,11 +783,21 @@ def add_common(p, address=True):
     g.add_argument("--fsi", type=int, default=30, help="frequency subset indicator (30: every FSN)")
     g.add_argument("--channel", default="1",
                    help="ERMES channel(s): 1-16 (1 = 169.425 MHz), a list like 1,8 or 'all' for the 16 at once")
-    g.add_argument("--ssi", choices=("spec", "time"), default="spec",
-                   help="supplementary info: 'spec' cycles all 13 types; 'time' sends zone/clock every other subsequence")
+    g.add_argument("--network-version", type=network_version, metavar="MAIN.SUB",
+                   help="(ed.2) run an edition 2 network (ETS 300 133-4, 1997) with this I1 version, e.g. 2.1: "
+                        "allows the options marked (ed.2). Default: an edition 1 network (1992), which older "
+                        "pagers were built to")
+    g.add_argument("--ssi", choices=("spec", "time"), default="time",
+                   help="supplementary info: 'time' (default) sends zone/clock and date by turns, one type per "
+                        "subsequence, as real networks did; (ed.2) 'spec' cycles all 13 types, the network "
+                        "version among them")
     g.add_argument("--eti", action="store_true", help="set the external traffic indicator in every batch "
                    "(it is set automatically in batches that address a roaming receiver)")
     g.add_argument("--bai", action="store_true", help="set the border area indicator")
+    g.add_argument("--group-same-batch", action="store_true",
+                   help="group calls: each member's pointer in the batch of its initial address (ETS 300 133-5 "
+                        "Fig.16). Default: in a later batch, as ETS 300 133-4 10.3 has the member search "
+                        "\"in subsequent batches\"")
 
 
 def add_message(p, default_text):
@@ -766,17 +810,21 @@ def add_message(p, default_text):
     g.add_argument("--number", type=int, help="force the message number (default: auto 1..31 per address)")
     g.add_argument("--lsb-chars", action="store_true", help="send each 7-bit character LSB first")
     g.add_argument("--data", action="store_true", help="transparent data: --text is a string of 0/1 bits")
-    g.add_argument("--no-number", action="store_true", help="message number 0 (numbering off)")
+    g.add_argument("--no-number", action="store_true", help="(ed.2) message number 0 (numbering deactivated)")
     g.add_argument("--long", action="store_true",
                    help="use the long-message procedure: parts with a link counter, one per subsequence "
-                        "(default: one message that continues across batches)")
+                        "(default: one message that continues across batches). Edition 1: AIT 001 in every "
+                        "part; (ed.2) the first part AIT 000")
     g.add_argument("--part-chars", type=int, default=300, help="with --long: characters per part")
     g.add_argument("--group", type=address_list,
                    help="group call: --address plus these addresses (comma separated) get the text once, "
                         "through a common temporary address")
     g.add_argument("--home", type=home_network,
                    help="the receiver is roaming: its home network ZONE,COUNTRY,OPERATOR (sets the external bit)")
-    g.add_argument("--charset", type=int, help="additional character set number 0-31 (sent in the AIF)")
+    g.add_argument("--charset", type=int,
+                   help="(ed.2) alphanumeric text in an additional character set, sent with its indicator in "
+                        "the AIF: 5 = Cyrillic (ETS 300 133-2 table B.13, Ukrainian letters included), "
+                        "0 = the basic set with the indication")
     g.add_argument("--once", action="store_true", help="send the call once instead of every subsequence")
     g.add_argument("--repeat", action="store_true",
                    help="repeat the call every subsequence even when it is longer than one batch")
@@ -908,6 +956,19 @@ def finish_args(ap, args):
         args.channels = parse_channels(args.channel)
     except ValueError as e:
         ap.error(f"--channel: {e}")
+    if hasattr(args, "zone"):
+        try:
+            net = network_from(args)
+        except ValueError as e:
+            ap.error(str(e))
+        if net.edition == 2:
+            print(f"edition 2 network (ETS 300 133-4, 1997), I1 version {net.ivr1[0]:02d}.{net.ivr1[1]:02d}: "
+                  "edition 1 receivers may not understand the options marked (ed.2)")
+    if hasattr(args, "text") and getattr(args, "address", None) is not None:
+        try:  # the message options, checked before anything goes on air
+            page_from(args, args.address, args.text, 1 if args.number is None else args.number)
+        except ValueError as e:
+            ap.error(str(e))
     args.start_epoch = P.next_subsequence_start(time.time() + 2.0)
     if hasattr(args, "sample_rate") and args.if_offset is None:
         if len(args.channels) > 1:

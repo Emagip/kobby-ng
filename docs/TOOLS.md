@@ -27,7 +27,7 @@ Without `--hackrf` or `--out`, every command is a **dry run** that prints what i
 ### Commands
 | Command | What it does |
 |---|---|
-| `info --address A` | how the address is paged: initial address, batch, slot and timing on each channel, the minutes every battery-saving setting watches, how much text fits in one batch |
+| `info --address A` | how the address is paged: the address in hex, decimal and NEC's TOKYO HEX, the 35-bit RIC, initial address, batch, slot and timing on each channel, the minutes every battery-saving setting watches, how much text fits in one batch. `A` everywhere: `0x318E40`, `3247680` or `nec-C63900` (TOKYO HEX, the local address × 4; see [ERMES.md](ERMES.md#writing-an-address-down)) |
 | `page --address A --text T` | send one call. After `--lead` seconds of network-only signal, the call is sent every subsequence (12 s) until `--duration` ends. A message longer than one batch is sent once (`--repeat` overrides) |
 | `sweep --address A --operators 0-7 [--pas 0-63]` | try network codes one after another; each page's text names the code it used (`OP3 PA0`) |
 | `serve` | transmit continuously and take pages from stdin and/or a TCP port while on air; optionally background traffic (`--traffic`) and random pages to your receivers (`--random`) |
@@ -41,8 +41,10 @@ Without `--hackrf` or `--out`, every command is a **dry run** that prints what i
 | `--pa` | 0 | paging area 0-63 |
 | `--fsi` | 30 | frequency subset indicator; 30 reaches every pager |
 | `--channel` | 1 | `1`-`16`, a list `1,8`, or `all` (all 16 at once, each 12 dB weaker) |
-| `--ssi` | spec | `spec` rotates SSIT 0-12 batch by batch; `time` alternates time/date only |
+| `--network-version MAIN.SUB` | none | (ed.2) run an edition 2 network with this I1 version, e.g. `2.1`; allows the options marked (ed.2). Without it the network is edition 1 ([ERMES.md](ERMES.md#two-editions)) |
+| `--ssi` | time | `time` alternates time/date, one type per subsequence; (ed.2) `spec` rotates SSIT 0-12 batch by batch |
 | `--eti`, `--bai` | off | set these SI flags in every batch |
+| `--group-same-batch` | off | group calls: each member's pointer in the batch of its initial address (ETS 300 133-5 Fig.16); by default in a later batch (§10.3) |
 | `-v` | | print every scheduling event (which batch carried what) |
 
 ### Message options (`page`, `sweep`)
@@ -51,11 +53,11 @@ Without `--hackrf` or `--out`, every command is a **dry run** that prints what i
 | `--text` | the message |
 | `--numeric`, `--tone`, `--data` | category; the default is alphanumeric; `--data` takes a string of 0/1 |
 | `--urgent`, `--alert 0-7` | urgent flag, alert type |
-| `--number N`, `--no-number` | force a message number; or send 0 (numbering off). Otherwise numbers count 1-31 per address in `.kobby_state.json` (`KOBBY_STATE` overrides the path) |
-| `--long [--part-chars 300]` | use the long-message procedure: parts with a link counter, one per subsequence |
+| `--number N`, `--no-number` | force a message number; or (ed.2) send 0 (numbering off). Otherwise numbers count 1-31 per address in `.kobby_state.json` (`KOBBY_STATE` overrides the path) |
+| `--long [--part-chars 300]` | use the long-message procedure: parts with a link counter, one per subsequence; AIT 001 in every part, (ed.2) the first part AIT 000 |
 | `--group A2,A3…` | group call: `--address` and these addresses get the text once through a common temporary address |
 | `--home Z,CC,OP` | the receiver is roaming; its home network (sets the external bit and adds the OPID) |
-| `--charset N` | additional character set 0-31 |
+| `--charset N` | (ed.2) alphanumeric text in an additional character set, with its indicator: `5` Cyrillic (table B.13), `0` the basic set |
 | `--once` / `--repeat` | send once / force repeats every subsequence |
 | `--lsb-chars` | send characters LSB first (a test option; the spec and the Kobby use MSB first) |
 
@@ -218,7 +220,7 @@ JSON in, JSON out. Errors come back as `{"error": "..."}` with status 400.
 | `POST /api/page` | the same fields as `serve`, plus `repeats` | a page, group call (`group`) or long message (`long`) |
 | `POST /api/remote` | `address`, `what`, `function`, `ia`, `set_pa`, `set_operator`, `zone`, `country`, `sm`, `nl`, `home`, `number`, `repeats`, **`"confirm": true`** | remote programming |
 | `POST /api/latest` | `address`, `number` (default: the last sent) | latest message number |
-| `POST /api/network` | any of `zone`, `country`, `operator`, `pa`, `fsi`, `eti`, `bai`, `ssi_mode` (`spec`/`time`/`custom`), `ssi_types` (`"0,1,2"`), `ssi_fields` (`{"3": "0x1234"}`), `ivr1` (`"2.1"`), `clock_set` (`"2005-06-30T23:00"`), `clock_hours`, `clock_reset` | change the network from the next subsequence |
+| `POST /api/network` | any of `zone`, `country`, `operator`, `pa`, `fsi`, `eti`, `bai`, `ssi_mode` (`spec`/`time`/`custom`), `ssi_types` (`"0,1,2"`), `ssi_fields` (`{"3": "0x1234"}`), `ivr1` (`"2.1"` for edition 2, `""` for edition 1), `clock_set` (`"2005-06-30T23:00"`), `clock_hours`, `clock_reset` | change the network from the next subsequence |
 | `POST /api/repeats` | `{"repeats": 1}` | the default repeats, for requests that don't give `repeats` and for random pages |
 | `POST /api/traffic` | any of `rate`, `mix` (`{"tone": 1, "numeric": 3, "alpha": 4}`), `urgent_share`, `exclude` | change the background traffic |
 | `POST /api/random` | `{"targets": [{"address": "0x123456", "rate": 6, "mix": {"numeric": 1, "alpha": 3}, "urgent_share": 0, "enabled": true}]}` | replace the list of receivers that get random pages (an empty list stops them) |

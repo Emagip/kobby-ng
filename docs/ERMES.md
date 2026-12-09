@@ -17,6 +17,24 @@ This guide covers the air interface, with what this project learned by making a 
 
 All parts are free from etsi.org (`https://www.etsi.org/deliver/etsi_i_ets/300100_300199/3001330N/`).
 
+### Two editions
+ETS 300 133-4 has two editions: **edition 1** (July 1992) and **edition 2** (November 1997, air interface version
+02.01). Pagers built before 1997 follow edition 1, and they may not understand what edition 2 added. kobby-ng runs an
+**edition 1 network by default**. `--network-version 2.1` makes it an edition 2 network, which allows the options
+marked **(ed.2)**:
+
+| Edition 2 only | Edition 1 instead |
+|---|---|
+| SSI type 0010, the network's version, sent in the 13-type SSI cycle (`--ssi spec`, §5.3.2.1) | types 0000 and 0001 only (`--ssi time`, the default) |
+| long message: first part AIT 000 (110 with a character set), the others 001 (101) (Table 10) | AIT 001 in every part, with the same AIF (ed.1 §6.5.1.2.1) |
+| character set indication: 11-bit AIF with UMI, alert, set and category (Fig.13), with defined sets such as Cyrillic 00101 (ETS 300 133-2 table B.13) | a 5-bit AIF, with the sets "for future definition" (ed.1 §6.5.1.2.3); not sent here |
+| message number 0 on an individual call, "when the message numbering is deactivated" (Table 8) | 0 only for group calls (ed.1 §6.5.1) |
+
+A NEC PA3E6-1A (the -1B's sister model) dropped pages with the 11-bit character set AIF and froze until recovered. It
+does not handle the long-message procedure: in the edition 2 form it dropped the AIT 000 first part and showed the
+others as separate messages, and in the edition 1 form it showed every part as a separate message (see
+[RESEARCH.md](../RESEARCH.md)).
+
 ---
 
 ## 1. The radio layer
@@ -126,14 +144,17 @@ word 2: FSI (5)     | cycle (6)    | SSN (3)         | batch (4)
 | Cycle, SSN, batch | where this batch is in time. A pager uses it to find its place in the UTC grid. |
 
 ### SSI: one codeword in every batch (§5.3.2)
-4-bit type (SSIT) + 14-bit field. The network steps through the type values, one per batch. **Only three types are
-defined**:
+4-bit type (SSIT) + 14-bit field. **Only three types are defined**:
 
 | SSIT | Field |
 |---|---|
 | 0000 | zone (3) \| local hour (5) \| day of month (5) \| reserved |
 | 0001 | day of week (3, Monday = 1) \| month (4) \| year since 1990 (7) |
-| 0010 | network's air-interface version: main (7) . sub (7), e.g. 02.01 |
+| 0010 | (edition 2) network's air-interface version: main (7) . sub (7), e.g. 02.01 |
+
+The standard sets no schedule for edition 1. Real networks sent 0000 and 0001 by turns, which is `--ssi time` (the
+default here: one type per subsequence). An edition 2 network steps through 13 type values, one per batch
+(§5.3.2.1): `--ssi spec`, which needs `--network-version`.
 
 The pager takes its **date and time** from these fields, and the **zone** half of the OPID from SSIT 0000.
 (The minutes and seconds come from the cycle number and the batch timing.) This is why a Kobby's clock sets itself
@@ -143,11 +164,43 @@ correctly as soon as it hears this transmitter, even if no message ever reaches 
 
 ## 5. Addressing: how a pager knows it's being called
 
-A receiver's identity, its **RIC**, is the OPID plus a **22-bit local address**. The local address splits into:
+A receiver's identity, its **RIC** (radio identity code), is the OPID plus a **22-bit local address**. The local address
+splits into:
 
 ```
 local address (22 bits) = initial address (18 bits) | batch (4 bits)
 ```
+
+The whole RIC is 35 bits (§3.1, Figure 1):
+
+| | Zone | Country | Operator | Initial address | Batch |
+|---|---|---|---|---|---|
+| Bits | 3 | 7 | 3 | 18 | 4 |
+| 2-1-2, local address 0x318E40 | `010` | `0000001` | `010` | `110001100011100100` | `0000` |
+
+`kobby_tx.py info` prints it for any address and network.
+
+### Writing an address down
+One local address, several spellings:
+
+| Form | 0x318E40 (NEC's default address) | Where it is used |
+|---|---|---|
+| hex | `0x318E40` | the standard's bit fields; the -1B's red sticker (6 hex digits and `*`) |
+| decimal | `3247680` | |
+| NEC "TOKYO HEX": the local address × 4, 6 hex digits | `C63900` | NEC's programming software can show ADDRESS1 this way ([codeplug](NEC_PA3E6-1B_CODEPLUG.md)); the label of a PA3E6-1A reads `CODE C63900` |
+| initial address + batch | 202980 (0x318E4), batch A | what goes on air: the IA codeword in batch A's address partition |
+
+`kobby_tx.py` takes the first three (`--address 0x318E40`, `3247680` or `nec-C63900`), and so do `serve`, the JSON
+API and the web console. The leading `C` of `C63900` is only the first hex digit: every address from 0x300000 up
+starts with C to F in TOKYO HEX.
+
+The engraved label of the -1B tested here reads `C` + 6 decimal digits + 1 hex digit, read in RESEARCH.md as the initial
+address in decimal and the batch (0x318E40 would read `C2029800`). That is 8 characters, so it can't be TOKYO HEX
+(6). One more label next to its programmed or sticker address would confirm the reading.
+
+**Not a receiver's:** an initial address of eighteen ones, local addresses 0x3FFFF0-0x3FFFFF. It is the group initial
+address: with a 4-bit CTAP pointer it makes the common temporary address of a group call (§10.3), and the PAD in an
+empty address partition uses it. `kobby_tx.py` refuses it as `--address`.
 
 Calling a receiver takes two steps (§10.2):
 
@@ -209,6 +262,11 @@ The alphanumeric table (ETS 300 133-2 annex B.3) is the same as the later **GSM 
 `£`=1, `$`=2, … `A`=0x41, with accented letters such as é è à ç ä ö ñ ü. It has no ê, ô or €: `ermes/charset.py`
 replaces those with plain letters.
 
+(Edition 2) With `--charset 5` an alphanumeric message is sent in the optional Cyrillic set (ETS 300 133-2 table
+B.13, character set indicator 00101, with the Ukrainian letters Є І Ї Ґ), and the indicator goes in the AIF of AIT 100
+AIN 0010. Annex B defines other optional sets; only those with a table in `ermes/charset.py` are accepted, and for
+alphanumeric messages only.
+
 The bit order puzzled some decoders. The spec says MSB first, and a real Kobby shows text correctly that way
 (`--lsb-chars` exists only to test the alternative).
 
@@ -237,10 +295,10 @@ the home OPID, for a roaming receiver), padded to a whole codeword.
 
 | AIT | Purpose | AIN | AIF |
 |---|---|---|---|
-| 000 / 001 | long message, first / next part | urgent (1) + alert type (3) | category (2) + link counter (16) |
-| 110 / 101 | the same, with an additional character set | same | category (2) + link counter (16) + set (5) + reserved (2) |
+| 000 / 001 | long message, first / next part (edition 1: 001 in every part) | urgent (1) + alert type (3) | category (2) + link counter (16) |
+| 110 / 101 | (edition 2) the same, with an additional character set | same | category (2) + link counter (16) + set (5) + reserved (2) |
 | 010 | **remote programming** of the receiver | what to change | function (2) + data |
-| 100 | miscellaneous | 0001: latest message number; 0010: character set | none; or urgent (1), alert (3), set (5), category (2) |
+| 100 | miscellaneous | 0001: latest message number; 0010: character set | none; or (edition 2) urgent (1), alert (3), set (5), category (2) |
 | 111 | group call pointer | pointer 0-15 | none |
 
 ### 7.1 Messages longer than a batch: continuation (§10.5, §10.6)
@@ -254,7 +312,8 @@ subsequence. One batch holds about 360 alphanumeric characters; the system maxim
 
 ### 7.2 The long-message procedure (§10.4)
 For messages sent in pieces, with gaps in between: each **part** is a complete, separately addressed message (its own
-initial address, its own header, the same message number). The first part has AIT 000 and the others 001. Every part's
+initial address, its own header, the same message number). In edition 2 the first part has AIT 000 and the others
+001; edition 1 has only 001, in every part, so a receiver tells the first part by having nothing open. Every part's
 AIF carries a **link counter**, the number of message bits still to be sent including this part, so the receiver
 knows when it is complete and whether a part is missing. Parts that are not last carry no filler; numeric and data
 parts must therefore end on a codeword boundary.
@@ -264,16 +323,33 @@ The spec's example: an urgent alphanumeric message (alert 4) of 10 000 bits in t
 
 ### 7.3 Group calls: common temporary addresses (§10.3)
 One text to many receivers, sent once:
-1. Each member gets its initial address in its own batch, as usual.
-2. Each member then gets a two-codeword message to its own local address with AIT = 111 and a **pointer** (AIN, 0-15).
-   It builds the **common temporary address (CTA)** = eighteen 1 bits + the 4-bit pointer.
+1. Each member gets its initial address in its own batch, as usual, and "start[s] searching for its local address in
+   subsequent batches".
+2. Each member then gets a two-codeword message to its own local address with AIT = 111 and a **pointer** (AIN, 0-15),
+   in a later batch (Fig.21 shows them in later batches; the receiver test figure of ETS 300 133-5, Fig.16, has the
+   pointer in the same batch: `--group-same-batch`). The member builds the **common temporary address (CTA)** =
+   eighteen 1 bits + the 4-bit pointer.
 3. The text is sent once, addressed to the CTA, with message number 0. Each member files it under the number it got in
    step 2.
 
-The text must start within 12 s of the first member's initial address, and a pointer should not be reused within 12 s
-of its previous group's last member.
+A member searches for 12 s from the start of the batch with its initial address (§10.8.2): a message for it, its
+pointer and the text, must begin in one of the 15 batches after that batch. A pointer is free for another group from
+the 16th batch after its previous group's last initial address. kobby-ng starts a call only when the text can begin by
+then, and drops one whose members' batches are spread too far apart (send it as two calls).
 
-*Tested on a Kobby:* a group call to both of its addresses arrived once, filed under the second address.
+The text to the CTA has the highest address there is, so it is the last message of its batch.
+
+*Tested on a Kobby:* a group call to both of its addresses arrived once, filed under the second address (with the
+pointers in the batch of the initial addresses, before the change to later batches).
+
+### Messages in a batch: the order
+The standard sets no order for the messages of a batch (§5.5), but a receiver looking for its message stops when it
+meets a message to a higher local address than its own: a NEC PA3E6-1A missed its message behind a higher one and
+found it behind lower ones. kobby-ng sends them in ascending order of local address, so a message that runs on into the
+next batches (§10.5) has to be the highest of its batch. One that would run on behind a higher one waits for its
+receiver's next batch, and the others go first. A batch that carries message words but no initial address (the rest of
+a long message, a group text) gets a PAD, an initial address of eighteen ones, as in the receiver tests (ETS 300 133-5
+§7.1.2, Fig.4): some receivers and decoders skip the message partition of a batch with no initial address.
 
 ### 7.4 Roaming (external) receivers (§5.5.2, §9.4)
 A receiver outside its home network is addressed with the external bit set, and the header is followed by its

@@ -60,7 +60,8 @@ def main():
         for m in b.messages:
             print(f"          -> {describe(m)}  fixed {m.corrected} bad {m.errors}")
     msgs = rx.messages(batches)
-    longs = [m for m in rx.assemble_long(msgs) if m.ait is not None and m.link_counter is not None]
+    edition = rx.network_edition(batches)
+    longs = [m for m in rx.assemble_long(msgs, edition) if m.ait is not None and m.link_counter is not None]
     groups = rx.resolve_group_calls(msgs)
     if longs or groups:
         print("assembled:")
